@@ -31,6 +31,39 @@ export async function signInWithGoogle(): Promise<User> {
   return cred.user;
 }
 
+/** Turns a Firebase sign-in error into a short Arabic hint plus the raw error code. */
+export function describeAuthError(e: unknown): string {
+  const raw = (e as { code?: unknown } | null)?.code;
+  const code = typeof raw === 'string' ? raw : 'unknown';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+  let hint: string;
+  switch (code) {
+    case 'auth/unauthorized-domain':
+      hint = `النطاق ${host} غير مضاف في Firebase ← Authentication ← Settings ← Authorized domains.`;
+      break;
+    case 'auth/popup-blocked':
+      hint = 'حُجبت نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة ثم أعد المحاولة.';
+      break;
+    case 'auth/popup-closed-by-user':
+    case 'auth/cancelled-popup-request':
+      hint = 'أُغلقت نافذة تسجيل الدخول قبل اكتمالها.';
+      break;
+    case 'auth/operation-not-supported-in-this-environment':
+      hint = 'هذه البيئة لا تدعم تسجيل الدخول بنافذة منبثقة.';
+      break;
+    case 'auth/network-request-failed':
+      hint = 'تعذر الاتصال بالإنترنت.';
+      break;
+    case 'auth/api-key-not-valid.-please-pass-a-valid-api-key.':
+    case 'auth/invalid-api-key':
+      hint = 'مفتاح API غير صالح أو مقيّد. أضف النطاق ' + host + ' في قيود المفتاح (Google Cloud ← Credentials).';
+      break;
+    default:
+      hint = 'تعذّر تسجيل الدخول بحساب جوجل.';
+  }
+  return `${hint} [${code}]`;
+}
+
 export async function ensureSignedIn(): Promise<User> {
   await waitForAuthReady();
   return auth.currentUser ?? (await signInWithGoogle());
