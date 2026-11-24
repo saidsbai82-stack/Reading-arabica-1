@@ -22,7 +22,7 @@ import { WebShareModal, ActiveShareLinkSummary } from './components/WebShareModa
 import { WebAccessGate, WebAccessGateState } from './components/WebAccessGate';
 import { LicenseGate, LicenseStatusSummary } from './components/LicenseGate';
 import { InstallGate, INSTALL_REQUIRED } from './components/InstallGate';
-import { authFetch, getIdTokenOrNull, signInWithGoogle, signOutUser, waitForAuthReady } from './lib/auth';
+import { authFetch, describeAuthError, getIdTokenOrNull, signInWithGoogle, signOutUser, waitForAuthReady } from './lib/auth';
 import { Student, loadStudents, saveStudents, loadActiveStudentId, saveActiveStudentId } from './data/studentStorage';
 import { soundManager, triggerCelebrationConfetti, refreshOfflineAudioManifest } from './utils/audioSystem';
 import { computeEncouragementBadges } from './data/encouragementBadges';
@@ -248,10 +248,10 @@ export default function App() {
           try {
             await signInWithGoogle();
             idToken = await getIdTokenOrNull();
-          } catch {
+          } catch (e) {
             if (!cancelled) {
               setGateState('signin');
-              setGateCustomMessage('لم يكتمل تسجيل الدخول، حاول مرة أخرى.');
+              setGateCustomMessage(`لم يكتمل تسجيل الدخول. ${describeAuthError(e)}`);
             }
             return;
           }
