@@ -17,6 +17,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { soundManager } from '../utils/audioSystem';
+import { authFetch, ensureSignedIn } from '../lib/auth';
 
 export interface ActiveShareLinkSummary {
   id: string;
@@ -98,9 +99,8 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
 
     const pollStatus = async () => {
       try {
-        const res = await fetch(`/api/web-share/status/${encodeURIComponent(linkSummary.id)}`, {
+        const res = await authFetch(`/api/web-share/status/${encodeURIComponent(linkSummary.id)}`, {
           method: 'GET',
-          credentials: 'include',
           cache: 'no-store',
         });
         if (!res.ok) return;
@@ -135,13 +135,16 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
     setCopied(false);
 
     try {
-      const res = await fetch('/api/web-share/create', {
+      try {
+        await ensureSignedIn();
+      } catch {
+        setErrorMessage('يلزم تسجيل الدخول بحساب جوجل لإنشاء الرابط. أعد المحاولة وأكمل تسجيل الدخول.');
+        return;
+      }
+
+      const res = await authFetch('/api/web-share/create', {
         method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BaraemApp',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ revokePrevious }),
       });
 
@@ -151,6 +154,7 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
         sharePath?: string;
         shareUrl?: string;
         isPreviewHost?: boolean;
+        email?: string;
         error?: string;
         errorCode?: string;
       } = {};
@@ -175,7 +179,11 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
           : `${window.location.origin}${data.sharePath}`;
       setLinkSummary(data.link);
       setGeneratedShareUrl(fullUrl);
-      setCreatedNotice('تم إنشاء رابط المشاركة المؤقت بنجاح (صالح لمرة واحدة لمدة 10 دقائق).');
+      setCreatedNotice(
+        data.email
+          ? `تم إنشاء الرابط وربطه بالبريد ${data.email}. لا يعمل إلا بعد تسجيل الدخول بنفس الحساب، ولمرة واحدة خلال 10 دقائق.`
+          : 'تم إنشاء رابط المشاركة المؤقت بنجاح (صالح لمرة واحدة لمدة 10 دقائق).'
+      );
       setPreviewHostWarning(Boolean(data.isPreviewHost));
       onActiveLinkChangeRef.current?.(data.link);
     } catch {
@@ -193,13 +201,9 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
     setCreatedNotice(null);
 
     try {
-      const res = await fetch('/api/web-share/revoke', {
+      const res = await authFetch('/api/web-share/revoke', {
         method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BaraemApp',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ linkId: linkSummary.id }),
       });
 

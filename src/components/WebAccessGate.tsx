@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Loader2, CheckCircle2, Clock, Ban, ShieldAlert, WifiOff } from 'lucide-react';
+import { Loader2, CheckCircle2, Clock, Ban, ShieldAlert, WifiOff, LogIn, UserX } from 'lucide-react';
 
 export type WebAccessGateState =
   | 'verifying'
@@ -14,11 +14,15 @@ export type WebAccessGateState =
   | 'revoked'
   | 'invalid'
   | 'error'
-  | 'session_expired';
+  | 'session_expired'
+  | 'signin'
+  | 'wrong_account';
 
 interface WebAccessGateProps {
   state: WebAccessGateState;
   customMessage?: string | null;
+  onSignIn?: () => void;
+  onSwitchAccount?: () => void;
 }
 
 const STATE_CONFIG: Record<
@@ -69,9 +73,19 @@ const STATE_CONFIG: Record<
     subtitle: 'انتهت مدة الجلسة المؤقتة المخصصة للقراءة عبر الويب (60 دقيقة).',
     tone: 'warning',
   },
+  signin: {
+    title: 'سجّل الدخول بحساب جوجل لفتح الرابط',
+    subtitle: 'هذا الرابط خاص، ولا يعمل إلا بالحساب الذي أُنشئ به.',
+    tone: 'warning',
+  },
+  wrong_account: {
+    title: 'هذا الحساب لا يطابق الرابط',
+    subtitle: 'الرابط مرتبط ببريد جوجل آخر. سجّل الدخول بالحساب الذي أُنشئ به الرابط. لم يُستهلك الرابط بعد.',
+    tone: 'danger',
+  },
 };
 
-export const WebAccessGate: React.FC<WebAccessGateProps> = ({ state, customMessage }) => {
+export const WebAccessGate: React.FC<WebAccessGateProps> = ({ state, customMessage, onSignIn, onSwitchAccount }) => {
   const cfg = STATE_CONFIG[state];
   const displayTitle = customMessage?.trim() || cfg.title;
 
@@ -89,6 +103,10 @@ export const WebAccessGate: React.FC<WebAccessGateProps> = ({ state, customMessa
         return <Ban className="w-12 h-12 text-rose-600" />;
       case 'error':
         return <WifiOff className="w-12 h-12 text-amber-600" />;
+      case 'signin':
+        return <LogIn className="w-12 h-12 text-amber-600" />;
+      case 'wrong_account':
+        return <UserX className="w-12 h-12 text-rose-600" />;
       case 'invalid':
       default:
         return <ShieldAlert className="w-12 h-12 text-rose-600" />;
@@ -136,6 +154,24 @@ export const WebAccessGate: React.FC<WebAccessGateProps> = ({ state, customMessa
             {cfg.subtitle}
           </p>
         </div>
+
+        {state === 'signin' && onSignIn && (
+          <button
+            onClick={onSignIn}
+            className="w-full bg-amber-700 hover:bg-amber-800 text-white font-black py-3 px-4 rounded-2xl shadow-md transition cursor-pointer text-sm"
+          >
+            تسجيل الدخول بحساب جوجل
+          </button>
+        )}
+
+        {state === 'wrong_account' && onSwitchAccount && (
+          <button
+            onClick={onSwitchAccount}
+            className="w-full bg-amber-700 hover:bg-amber-800 text-white font-black py-3 px-4 rounded-2xl shadow-md transition cursor-pointer text-sm"
+          >
+            تبديل حساب جوجل
+          </button>
+        )}
 
         {state === 'error' && (
           <button

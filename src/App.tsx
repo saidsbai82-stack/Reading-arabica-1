@@ -21,6 +21,8 @@ import { ElevenLabsStudioModal } from './components/ElevenLabsStudioModal';
 import { WebShareModal, ActiveShareLinkSummary } from './components/WebShareModal';
 import { WebAccessGate, WebAccessGateState } from './components/WebAccessGate';
 import { LicenseGate, LicenseStatusSummary } from './components/LicenseGate';
+import { InstallGate, INSTALL_REQUIRED } from './components/InstallGate';
+import { authFetch, getIdTokenOrNull, signInWithGoogle, signOutUser, waitForAuthReady } from './lib/auth';
 import { Student, loadStudents, saveStudents, loadActiveStudentId, saveActiveStudentId } from './data/studentStorage';
 import { soundManager, triggerCelebrationConfetti, refreshOfflineAudioManifest } from './utils/audioSystem';
 import { computeEncouragementBadges } from './data/encouragementBadges';
@@ -28,7 +30,7 @@ import { Trophy, Sparkles } from 'lucide-react';
 
 interface ConsumeLinkApiResponse {
   valid?: boolean;
-  status?: 'used' | 'expired' | 'revoked' | 'invalid' | 'error';
+  status?: 'used' | 'expired' | 'revoked' | 'invalid' | 'error' | 'wrong_account' | 'signin_required';
   message?: string;
   sessionId?: string;
   expiresAt?: string;
@@ -44,13 +46,9 @@ function consumeAccessTokenOnce(token: string): Promise<ConsumeLinkApiResponse> 
 
   const reqPromise = (async (): Promise<ConsumeLinkApiResponse> => {
     try {
-      const res = await fetch('/api/web-share/consume', {
+      const res = await authFetch('/api/web-share/consume', {
         method: 'POST',
-        credentials: 'include',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'BaraemApp',
-        },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token }),
       });
       const rawText = await res.text();
@@ -73,6 +71,10 @@ function consumeAccessTokenOnce(token: string): Promise<ConsumeLinkApiResponse> 
   })();
 
   inFlightConsumeRequests.set(token, reqPromise);
+  // Allow a retry (e.g. after switching Google account) when the attempt did not succeed.
+  void reqPromise.then((r) => {
+    if (!r.valid) inFlightConsumeRequests.delete(token);
+  });
   return reqPromise;
 }
 
@@ -205,6 +207,7 @@ export default function App() {
   const initialAccessTokenRef = useRef<string | null>(
     typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('access') : null
   );
+  const retryConsumeRef = useRef<((forceSignIn: boolean) => Promise<void>) | null>(null);
   const [gateState, setGateState] = useState<WebAccessGateState | null>(() =>
     initialAccessTokenRef.current !== null ? 'verifying' : null
   );
@@ -233,10 +236,32 @@ export default function App() {
         // Ignore history restrictions
       }
 
-      setGateState('verifying');
-      setGateCustomMessage(null);
+      const runConsume = async (forceSignIn: boolean) => {
+        if (cancelled) return;
+        setGateState('verifying');
+        setGateCustomMessage(null);
 
-      void consumeAccessTokenOnce(accessToken.trim()).then((result) => {
+        // The link only works for the Google account it was created with.
+        await waitForAuthReady();
+        let idToken = await getIdTokenOrNull();
+        if (!idToken && forceSignIn) {
+          try {
+            await signInWithGoogle();
+            idToken = await getIdTokenOrNull();
+          } catch {
+            if (!cancelled) {
+              setGateState('signin');
+              setGateCustomMessage('لم يكتمل تسجيل الدخول، حاول مرة أخرى.');
+            }
+            return;
+          }
+        }
+        if (!idToken) {
+          if (!cancelled) setGateState('signin');
+          return;
+        }
+
+        const result = await consumeAccessTokenOnce(accessToken.trim());
         if (cancelled) return;
 
         if (result.valid) {
@@ -262,12 +287,18 @@ export default function App() {
           result.status === 'used' ||
           result.status === 'revoked' ||
           result.status === 'invalid' ||
-          result.status === 'error'
+          result.status === 'error' ||
+          result.status === 'wrong_account'
             ? result.status
+            : result.status === 'signin_required'
+            ? 'signin'
             : 'error';
         setGateState(mappedState);
         setGateCustomMessage(result.message || null);
-      });
+      };
+
+      retryConsumeRef.current = runConsume;
+      void runConsume(false);
 
       return () => {
         cancelled = true;
@@ -704,7 +735,21 @@ export default function App() {
 
   // Show One-Time Access Link Gate / Verification / Expired Session Screen when active
   if (gateState !== null) {
-    return <WebAccessGate state={gateState} customMessage={gateCustomMessage} />;
+    return (
+      <WebAccessGate
+        state={gateState}
+        customMessage={gateCustomMessage}
+        onSignIn={() => void retryConsumeRef.current?.(true)}
+        onSwitchAccount={() => void signOutUser().then(() => retryConsumeRef.current?.(true))}
+      />
+    );
+  }
+
+  // In a normal browser tab (not an installed app) ask the visitor to install the app.
+  // Temporary web sessions created from a link are allowed through.
+  if (INSTALL_REQUIRED) {
+    if (sessionMode === 'loading') return <div className="min-h-screen bg-amber-50" />;
+    if (sessionMode === 'app') return <InstallGate />;
   }
 
   // Show standalone License Key activation gate ONLY when LICENSE_ENFORCEMENT=required and user is not licensed/guest
