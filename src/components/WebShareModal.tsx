@@ -17,7 +17,7 @@ import {
   Link2,
 } from 'lucide-react';
 import { soundManager } from '../utils/audioSystem';
-import { authFetch, ensureSignedIn } from '../lib/auth';
+import { authFetch, describeAuthError, ensureSignedIn } from '../lib/auth';
 
 export interface ActiveShareLinkSummary {
   id: string;
@@ -137,8 +137,8 @@ export const WebShareModal: React.FC<WebShareModalProps> = ({
     try {
       try {
         await ensureSignedIn();
-      } catch {
-        setErrorMessage('يلزم تسجيل الدخول بحساب جوجل لإنشاء الرابط. أعد المحاولة وأكمل تسجيل الدخول.');
+      } catch (e) {
+        setErrorMessage(`يلزم تسجيل الدخول بحساب جوجل لإنشاء الرابط. ${describeAuthError(e)}`);
         return;
       }
 
