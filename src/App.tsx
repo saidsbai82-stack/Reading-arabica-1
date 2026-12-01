@@ -18,65 +18,17 @@ import { FontPickerModal } from './components/FontPickerModal';
 import { StudentProfileModal } from './components/StudentProfileModal';
 import { HelpGuideModal } from './components/HelpGuideModal';
 import { ElevenLabsStudioModal } from './components/ElevenLabsStudioModal';
-import { WebShareModal, ActiveShareLinkSummary } from './components/WebShareModal';
-import { WebAccessGate, WebAccessGateState } from './components/WebAccessGate';
-import { LicenseGate, LicenseStatusSummary } from './components/LicenseGate';
-import { InstallGate, INSTALL_REQUIRED } from './components/InstallGate';
-import { authFetch, describeAuthError, getIdTokenOrNull, signInWithGoogle, signOutUser, waitForAuthReady } from './lib/auth';
 import { Student, loadStudents, saveStudents, loadActiveStudentId, saveActiveStudentId } from './data/studentStorage';
-import { soundManager, triggerCelebrationConfetti, refreshOfflineAudioManifest } from './utils/audioSystem';
+import {
+  soundManager,
+  triggerCelebrationConfetti,
+  refreshOfflineAudioManifest,
+  speakArabic,
+  stopActiveAudio,
+  hasArabicMadd,
+} from './utils/audioSystem';
 import { computeEncouragementBadges } from './data/encouragementBadges';
 import { Trophy, Sparkles } from 'lucide-react';
-
-interface ConsumeLinkApiResponse {
-  valid?: boolean;
-  status?: 'used' | 'expired' | 'revoked' | 'invalid' | 'error' | 'wrong_account' | 'signin_required';
-  message?: string;
-  sessionId?: string;
-  expiresAt?: string;
-  remainingSeconds?: number;
-}
-
-// StrictMode-safe in-memory cache (never persisted to storage) so one-time token is consumed at most once per load
-const inFlightConsumeRequests = new Map<string, Promise<ConsumeLinkApiResponse>>();
-
-function consumeAccessTokenOnce(token: string): Promise<ConsumeLinkApiResponse> {
-  const existing = inFlightConsumeRequests.get(token);
-  if (existing) return existing;
-
-  const reqPromise = (async (): Promise<ConsumeLinkApiResponse> => {
-    try {
-      const res = await authFetch('/api/web-share/consume', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token }),
-      });
-      const rawText = await res.text();
-      try {
-        return (rawText ? JSON.parse(rawText) : {}) as ConsumeLinkApiResponse;
-      } catch {
-        return {
-          valid: false,
-          status: 'error',
-          message: 'حدث خطأ في الاتصال.',
-        };
-      }
-    } catch {
-      return {
-        valid: false,
-        status: 'error',
-        message: 'حدث خطأ في الاتصال.',
-      };
-    }
-  })();
-
-  inFlightConsumeRequests.set(token, reqPromise);
-  // Allow a retry (e.g. after switching Google account) when the attempt did not succeed.
-  void reqPromise.then((r) => {
-    if (!r.valid) inFlightConsumeRequests.delete(token);
-  });
-  return reqPromise;
-}
 
 interface StudentProgressStats {
   totalSuccessCount: number;
@@ -152,8 +104,31 @@ export default function App() {
 
   // Settings State
   const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [autoSpeak, setAutoSpeak] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('baraem_auto_speak_v1');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [speechRate, setSpeechRate] = useState<number>(0.85);
   const [colorCoded, setColorCoded] = useState<boolean>(true);
+
+  const handleToggleAutoSpeak = useCallback(() => {
+    setAutoSpeak((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('baraem_auto_speak_v1', String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      if (!next) {
+        stopActiveAudio();
+      }
+      return next;
+    });
+  }, []);
 
   // Student Authentic Practice Progress (Earned strictly through real effort)
   const [masteredLetterIds, setMasteredLetterIds] = useState<Set<string>>(
@@ -200,231 +175,7 @@ export default function App() {
   const [isStudentModalOpen, setIsStudentModalOpen] = useState<boolean>(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState<boolean>(false);
   const [isVoiceStudioOpen, setIsVoiceStudioOpen] = useState<boolean>(false);
-  const [isWebShareModalOpen, setIsWebShareModalOpen] = useState<boolean>(false);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
-
-  // Web Share & Temporary Web Session State
-  const initialAccessTokenRef = useRef<string | null>(
-    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('access') : null
-  );
-  const retryConsumeRef = useRef<((forceSignIn: boolean) => Promise<void>) | null>(null);
-  const [gateState, setGateState] = useState<WebAccessGateState | null>(() =>
-    initialAccessTokenRef.current !== null ? 'verifying' : null
-  );
-  const [gateCustomMessage, setGateCustomMessage] = useState<string | null>(null);
-  const [sessionMode, setSessionMode] = useState<'loading' | 'app' | 'guest'>(() =>
-    initialAccessTokenRef.current !== null ? 'guest' : 'loading'
-  );
-  const [guestExpiresAt, setGuestExpiresAt] = useState<string | null>(null);
-  const [guestRemainingSeconds, setGuestRemainingSeconds] = useState<number | null>(null);
-  const [activeShareLink, setActiveShareLink] = useState<ActiveShareLinkSummary | null>(null);
-  const [licenseStatus, setLicenseStatus] = useState<LicenseStatusSummary | null>(null);
-
-  // Initialize One-Time Web Link Consumption OR Current Session Mode
-  useEffect(() => {
-    let cancelled = false;
-    let openingTimer: number | undefined;
-
-    const accessToken = initialAccessTokenRef.current;
-
-    if (accessToken !== null) {
-      // Remove token from address bar immediately so refreshes/bookmarks don't replay it
-      try {
-        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
-        window.history.replaceState({}, '', cleanUrl);
-      } catch {
-        // Ignore history restrictions
-      }
-
-      const runConsume = async (forceSignIn: boolean) => {
-        if (cancelled) return;
-        setGateState('verifying');
-        setGateCustomMessage(null);
-
-        // The link only works for the Google account it was created with.
-        await waitForAuthReady();
-        let idToken = await getIdTokenOrNull();
-        if (!idToken && forceSignIn) {
-          try {
-            await signInWithGoogle();
-            idToken = await getIdTokenOrNull();
-          } catch (e) {
-            if (!cancelled) {
-              setGateState('signin');
-              setGateCustomMessage(`لم يكتمل تسجيل الدخول. ${describeAuthError(e)}`);
-            }
-            return;
-          }
-        }
-        if (!idToken) {
-          if (!cancelled) setGateState('signin');
-          return;
-        }
-
-        const result = await consumeAccessTokenOnce(accessToken.trim());
-        if (cancelled) return;
-
-        if (result.valid) {
-          setGateState('opening');
-          setGateCustomMessage(result.message || 'الرابط صالح، جارٍ فتح التطبيق...');
-          setSessionMode('guest');
-          if (result.expiresAt) setGuestExpiresAt(result.expiresAt);
-          if (typeof result.remainingSeconds === 'number') {
-            setGuestRemainingSeconds(result.remainingSeconds);
-          }
-
-          openingTimer = window.setTimeout(() => {
-            if (!cancelled) {
-              setGateState(null);
-              setGateCustomMessage(null);
-            }
-          }, 850);
-          return;
-        }
-
-        const mappedState: WebAccessGateState =
-          result.status === 'expired' ||
-          result.status === 'used' ||
-          result.status === 'revoked' ||
-          result.status === 'invalid' ||
-          result.status === 'error' ||
-          result.status === 'wrong_account'
-            ? result.status
-            : result.status === 'signin_required'
-            ? 'signin'
-            : 'error';
-        setGateState(mappedState);
-        setGateCustomMessage(result.message || null);
-      };
-
-      retryConsumeRef.current = runConsume;
-      void runConsume(false);
-
-      return () => {
-        cancelled = true;
-        if (openingTimer !== undefined) window.clearTimeout(openingTimer);
-      };
-    }
-
-    // Standard launch without ?access=: check if user is in an active/expired temporary Web Session or primary App
-    void fetch('/api/web-share/session', {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-    })
-      .then(async (res) => {
-        if (!res.ok) throw new Error('session_fetch_failed');
-        return (await res.json()) as {
-          mode?: 'app' | 'guest';
-          active?: boolean;
-          expired?: boolean;
-          message?: string;
-          expiresAt?: string;
-          remainingSeconds?: number;
-          activeLink?: ActiveShareLinkSummary | null;
-        };
-      })
-      .then((data) => {
-        if (cancelled) return;
-
-        if (data.mode === 'guest') {
-          setSessionMode('guest');
-          if (!data.active || data.expired) {
-            setIsPlaying(false);
-            setGateState('session_expired');
-            setGateCustomMessage(data.message || 'انتهت جلسة الويب، يرجى إنشاء رابط جديد من التطبيق');
-          } else {
-            if (data.expiresAt) setGuestExpiresAt(data.expiresAt);
-            if (typeof data.remainingSeconds === 'number') {
-              setGuestRemainingSeconds(data.remainingSeconds);
-            }
-          }
-          return;
-        }
-
-        setSessionMode('app');
-        setActiveShareLink(data.activeLink || null);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          // Allow local/offline reading fallback if server check fails when no access link was requested
-          setSessionMode('app');
-        }
-      });
-
-    // Fetch standalone License Key status (optional by default, required only when LICENSE_ENFORCEMENT=required)
-    void fetch('/api/license/status', {
-      method: 'GET',
-      credentials: 'include',
-      cache: 'no-store',
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((licData: LicenseStatusSummary | null) => {
-        if (!cancelled && licData) {
-          setLicenseStatus(licData);
-        }
-      })
-      .catch(() => {});
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  // Monitor 60-minute Guest Web Session expiration locally & on tab focus
-  useEffect(() => {
-    if (sessionMode !== 'guest' || !guestExpiresAt || gateState !== null) return;
-
-    const checkExpiry = () => {
-      const expMs = Date.parse(guestExpiresAt);
-      if (!Number.isFinite(expMs)) return;
-      const secs = Math.max(0, Math.floor((expMs - Date.now()) / 1000));
-      setGuestRemainingSeconds(secs);
-      if (secs <= 0) {
-        setIsPlaying(false);
-        setGateState('session_expired');
-        setGateCustomMessage('انتهت جلسة الويب، يرجى إنشاء رابط جديد من التطبيق');
-      }
-    };
-
-    checkExpiry();
-    const countdownInterval = window.setInterval(checkExpiry, 5000);
-
-    const verifyWithServer = () => {
-      void fetch('/api/web-share/session', {
-        method: 'GET',
-        credentials: 'include',
-        cache: 'no-store',
-      })
-        .then((res) => (res.ok ? res.json() : null))
-        .then((data: { mode?: string; active?: boolean; expired?: boolean; message?: string; remainingSeconds?: number } | null) => {
-          if (!data) return;
-          if (data.mode === 'guest' && (!data.active || data.expired)) {
-            setIsPlaying(false);
-            setGateState('session_expired');
-            setGateCustomMessage(data.message || 'انتهت جلسة الويب، يرجى إنشاء رابط جديد من التطبيق');
-          } else if (typeof data.remainingSeconds === 'number') {
-            setGuestRemainingSeconds(data.remainingSeconds);
-          }
-        })
-        .catch(() => {});
-    };
-
-    const serverPollInterval = window.setInterval(verifyWithServer, 60000);
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        checkExpiry();
-        verifyWithServer();
-      }
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-
-    return () => {
-      window.clearInterval(countdownInterval);
-      window.clearInterval(serverPollInterval);
-      document.removeEventListener('visibilitychange', onVisibility);
-    };
-  }, [sessionMode, guestExpiresAt, gateState]);
 
   // Register offline service worker automatically when offline audio integration is active
   useEffect(() => {
@@ -462,23 +213,80 @@ export default function App() {
   // Automatically derive current stage from the active item being read
   const currentStage: LearningMode = currentItem ? currentItem.type : 'haraka';
 
+  // Refs to ensure synchronous, race-free interactive pronunciation on navigation and slideshow ticks
+  const activeItemsRef = useRef<ReadingItem[]>(activeItems);
+  activeItemsRef.current = activeItems;
+  const currentIndexRef = useRef<number>(currentIndex);
+  currentIndexRef.current = Math.min(currentIndex, Math.max(0, activeItems.length - 1));
+  const speakDelayTimerRef = useRef<number | null>(null);
+
+  const clearScheduledSpeech = useCallback(() => {
+    if (speakDelayTimerRef.current !== null) {
+      window.clearTimeout(speakDelayTimerRef.current);
+      speakDelayTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => clearScheduledSpeech();
+  }, [clearScheduledSpeech]);
+
+  const pronounceItem = useCallback(
+    (targetItem: ReadingItem | undefined, delayMs = 0) => {
+      clearScheduledSpeech();
+      if (!targetItem || !autoSpeak || soundManager.muted) {
+        stopActiveAudio();
+        return;
+      }
+
+      const isExplicitMadd =
+        targetItem.type === 'madd' ||
+        Boolean(targetItem.categoryTitle?.includes('مد')) ||
+        hasArabicMadd(targetItem.text);
+      const textToSpeak = targetItem.audioPrompt || targetItem.text;
+
+      if (delayMs > 0) {
+        speakDelayTimerRef.current = window.setTimeout(() => {
+          speakDelayTimerRef.current = null;
+          if (!autoSpeak || soundManager.muted) return;
+          speakArabic(textToSpeak, speechRate, undefined, isExplicitMadd, { sourceTag: 'card' });
+        }, delayMs);
+      } else {
+        speakArabic(textToSpeak, speechRate, undefined, isExplicitMadd, { sourceTag: 'card' });
+      }
+    },
+    [autoSpeak, speechRate, clearScheduledSpeech]
+  );
+
   // Reset timer whenever item changes
   const resetTimer = useCallback(() => {
     setRemainingTime(durationSeconds);
   }, [durationSeconds]);
 
   // Navigation handlers
-  const handleNext = useCallback(() => {
-    if (activeItems.length === 0) return;
-    setCurrentIndex((prev) => (prev + 1) % activeItems.length);
-    resetTimer();
-  }, [activeItems.length, resetTimer]);
+  const handleNext = useCallback(
+    (delayMs: number | unknown = 0) => {
+      const items = activeItemsRef.current;
+      if (items.length === 0) return;
+      const nextIdx = (currentIndexRef.current + 1) % items.length;
+      currentIndexRef.current = nextIdx;
+      setCurrentIndex(nextIdx);
+      resetTimer();
+      const resolvedDelay = typeof delayMs === 'number' ? delayMs : 0;
+      pronounceItem(items[nextIdx], resolvedDelay);
+    },
+    [resetTimer, pronounceItem]
+  );
 
   const handlePrev = useCallback(() => {
-    if (activeItems.length === 0) return;
-    setCurrentIndex((prev) => (prev - 1 + activeItems.length) % activeItems.length);
+    const items = activeItemsRef.current;
+    if (items.length === 0) return;
+    const prevIdx = (currentIndexRef.current - 1 + items.length) % items.length;
+    currentIndexRef.current = prevIdx;
+    setCurrentIndex(prevIdx);
     resetTimer();
-  }, [activeItems.length, resetTimer]);
+    pronounceItem(items[prevIdx], 0);
+  }, [resetTimer, pronounceItem]);
 
   // Evaluation actions
   const handleSuccess = () => {
@@ -560,7 +368,7 @@ export default function App() {
       missedResolvedCount: nextMissedResolved,
     });
 
-    handleNext();
+    handleNext(420);
   };
 
   const handleFailure = () => {
@@ -583,36 +391,42 @@ export default function App() {
       missedResolvedCount,
     });
 
-    handleNext();
+    handleNext(360);
   };
 
   // Letter & Stage selection:
-  // Jumps directly to the selected stage while maintaining the complete automatic sequence!
+  // Jumps directly to the selected stage while maintaining the complete automatic sequence and pronouncing immediately!
   const handleSelectLetter = (letter: LetterData) => {
+    const nextItems = getAllOrderedItemsForLetter(letter, syllableFilter);
     setCustomItems(null);
     setCurrentLetter(letter);
+    currentIndexRef.current = 0;
     setCurrentIndex(0);
     resetTimer();
+    pronounceItem(nextItems[0], 0);
   };
 
   const handleSelectStage = (stage: LearningMode) => {
+    const baseItems = getAllOrderedItemsForLetter(currentLetter, syllableFilter);
     setCustomItems(null);
-    const targetIdx = activeItems.findIndex((item) => item.type === stage);
-    if (targetIdx !== -1) {
-      setCurrentIndex(targetIdx);
-    }
+    const targetIdx = baseItems.findIndex((item) => item.type === stage);
+    const resolvedIdx = targetIdx !== -1 ? targetIdx : 0;
+    currentIndexRef.current = resolvedIdx;
+    setCurrentIndex(resolvedIdx);
     resetTimer();
+    pronounceItem(baseItems[resolvedIdx], 0);
   };
 
   const handleSelectSyllableFilter = (filter: 'all' | 'sakina' | 'mushaddada' | 'al') => {
+    const filteredItems = getAllOrderedItemsForLetter(currentLetter, filter);
     setCustomItems(null);
     setSyllableFilter(filter);
-    // Find first syllable item
-    const targetIdx = activeItems.findIndex((item) => item.type === 'syllable');
-    if (targetIdx !== -1) {
-      setCurrentIndex(targetIdx);
-    }
+    const targetIdx = filteredItems.findIndex((item) => item.type === 'syllable');
+    const resolvedIdx = targetIdx !== -1 ? targetIdx : 0;
+    currentIndexRef.current = resolvedIdx;
+    setCurrentIndex(resolvedIdx);
     resetTimer();
+    pronounceItem(filteredItems[resolvedIdx], 0);
   };
 
   // Student Profile Management Handlers
@@ -656,23 +470,42 @@ export default function App() {
   const handleStartFocusedPractice = () => {
     if (missedItems.length > 0) {
       setCustomItems(missedItems);
+      currentIndexRef.current = 0;
       setCurrentIndex(0);
       resetTimer();
+      pronounceItem(missedItems[0], 0);
     }
   };
+
+  const isPlayingRef = useRef<boolean>(isPlaying);
+  isPlayingRef.current = isPlaying;
+
+  const handleTogglePlay = useCallback(() => {
+    const next = !isPlayingRef.current;
+    isPlayingRef.current = next;
+    setIsPlaying(next);
+    if (next) {
+      pronounceItem(currentItem, 0);
+    }
+  }, [currentItem, pronounceItem]);
+
+  const remainingTimeRef = useRef<number>(remainingTime);
+  remainingTimeRef.current = remainingTime;
 
   // Slideshow Timer Countdown loop
   useEffect(() => {
     if (!isPlaying) return;
 
     const interval = setInterval(() => {
-      setRemainingTime((prev) => {
-        if (prev <= 0.1) {
-          handleNext();
-          return durationSeconds;
-        }
-        return Math.max(0, prev - 0.1);
-      });
+      const nextRemaining = remainingTimeRef.current - 0.1;
+      if (nextRemaining <= 0.05) {
+        remainingTimeRef.current = durationSeconds;
+        setRemainingTime(durationSeconds);
+        handleNext(0);
+      } else {
+        remainingTimeRef.current = nextRemaining;
+        setRemainingTime(nextRemaining);
+      }
     }, 100);
 
     return () => clearInterval(interval);
@@ -716,8 +549,6 @@ export default function App() {
   // Keyboard accessibility shortcuts (Right/Left arrows, Space)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if gate screen is active or user is typing in an input
-      if (gateState !== null) return;
       if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement) return;
 
       if (e.key === 'ArrowLeft') {
@@ -726,41 +557,12 @@ export default function App() {
         handlePrev(); // السابق (رجوع لليمين)
       } else if (e.key === ' ') {
         e.preventDefault();
-        setIsPlaying((prev) => !prev);
+        handleTogglePlay();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [handleNext, handlePrev, gateState]);
-
-  // Show One-Time Access Link Gate / Verification / Expired Session Screen when active
-  if (gateState !== null) {
-    return (
-      <WebAccessGate
-        state={gateState}
-        customMessage={gateCustomMessage}
-        onSignIn={() => void retryConsumeRef.current?.(true)}
-        onSwitchAccount={() => void signOutUser().then(() => retryConsumeRef.current?.(true))}
-      />
-    );
-  }
-
-  // In a normal browser tab (not an installed app) ask the visitor to install the app.
-  // Temporary web sessions created from a link are allowed through.
-  if (INSTALL_REQUIRED) {
-    if (sessionMode === 'loading') return <div className="min-h-screen bg-amber-50" />;
-    if (sessionMode === 'app') return <InstallGate />;
-  }
-
-  // Show standalone License Key activation gate ONLY when LICENSE_ENFORCEMENT=required and user is not licensed/guest
-  if (
-    sessionMode !== 'guest' &&
-    licenseStatus &&
-    licenseStatus.enforcement === 'required' &&
-    !licenseStatus.accessGranted
-  ) {
-    return <LicenseGate status={licenseStatus} onActivated={setLicenseStatus} />;
-  }
+  }, [handleNext, handlePrev, handleTogglePlay]);
 
   return (
     <div
@@ -800,7 +602,10 @@ export default function App() {
         currentIndex={currentIndex}
         totalItems={activeItems.length}
         isMuted={isMuted}
-        onToggleMute={() => setIsMuted(soundManager.toggleMute())}
+        onToggleMute={() => {
+          clearScheduledSpeech();
+          setIsMuted(soundManager.toggleMute());
+        }}
         isFullscreen={isFullscreen}
         onToggleFullscreen={toggleFullscreen}
         onOpenLetterDrawer={() => setIsLetterDrawerOpen(true)}
@@ -840,7 +645,14 @@ export default function App() {
               <div className="w-full max-w-xl bg-rose-100 border border-rose-300 text-rose-900 rounded-2xl px-4 py-1.5 mb-2 text-xs font-black flex items-center justify-between shadow-xs">
                 <span>🎯 جلسة تدريب مركّزة على كلمات التعثّر ({customItems.length} عنصر)</span>
                 <button
-                  onClick={() => setCustomItems(null)}
+                  onClick={() => {
+                    const baseItems = getAllOrderedItemsForLetter(currentLetter, syllableFilter);
+                    setCustomItems(null);
+                    currentIndexRef.current = 0;
+                    setCurrentIndex(0);
+                    resetTimer();
+                    pronounceItem(baseItems[0], 0);
+                  }}
                   className="bg-white hover:bg-rose-50 text-rose-700 px-2 py-0.5 rounded-lg border border-rose-200 transition"
                 >
                   العودة للدرس الأصلي
@@ -868,7 +680,7 @@ export default function App() {
               durationSeconds={durationSeconds}
               onDurationChange={setDurationSeconds}
               isPlaying={isPlaying}
-              onTogglePlay={() => setIsPlaying(!isPlaying)}
+              onTogglePlay={handleTogglePlay}
               remainingTime={remainingTime}
               onResetTimer={resetTimer}
             />
@@ -913,9 +725,6 @@ export default function App() {
         onOpenMissedModal={() => setIsMissedModalOpen(true)}
         onOpenProgressModal={() => setIsProgressModalOpen(true)}
         onOpenSettingsModal={() => setIsSettingsModalOpen(true)}
-        isGuestSession={sessionMode === 'guest'}
-        guestRemainingSeconds={guestRemainingSeconds}
-        onOpenWebShareModal={sessionMode === 'app' ? () => setIsWebShareModalOpen(true) : undefined}
       />
 
       {/* Modals */}
@@ -960,7 +769,12 @@ export default function App() {
         isOpen={isSettingsModalOpen}
         onClose={() => setIsSettingsModalOpen(false)}
         isMuted={isMuted}
-        onToggleMute={() => setIsMuted(soundManager.toggleMute())}
+        onToggleMute={() => {
+          clearScheduledSpeech();
+          setIsMuted(soundManager.toggleMute());
+        }}
+        autoSpeak={autoSpeak}
+        onToggleAutoSpeak={handleToggleAutoSpeak}
         speechRate={speechRate}
         onSpeechRateChange={setSpeechRate}
         colorCoded={colorCoded}
@@ -970,9 +784,6 @@ export default function App() {
         selectedFontId={selectedFont.id}
         onOpenFontPicker={() => setIsFontModalOpen(true)}
         onOpenVoiceStudio={() => setIsVoiceStudioOpen(true)}
-        isGuestSession={sessionMode === 'guest'}
-        licenseStatus={licenseStatus}
-        onLicenseStatusUpdated={setLicenseStatus}
       />
 
       <FontPickerModal
@@ -1006,16 +817,6 @@ export default function App() {
         isOpen={isVoiceStudioOpen}
         onClose={() => setIsVoiceStudioOpen(false)}
       />
-
-      {/* Web Share One-Time Access Link Modal (Primary/Android App only) */}
-      {sessionMode === 'app' && (
-        <WebShareModal
-          isOpen={isWebShareModalOpen}
-          onClose={() => setIsWebShareModalOpen(false)}
-          initialActiveLink={activeShareLink}
-          onActiveLinkChange={setActiveShareLink}
-        />
-      )}
     </div>
   );
 }

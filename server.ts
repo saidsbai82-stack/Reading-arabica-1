@@ -5,9 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { createServer as createViteServer } from 'vite';
-import { registerWebShareRoutes, resolvePublicBaseUrl } from './serverWebShare.ts';
-import { getConfiguredPublicHost, isLicenseEnforcementRequired, registerLicenseRoutes } from './serverLicense.ts';
-import { getActiveStorageDriver } from './serverStorage.ts';
 
 const PORT = Number(process.env.PORT || 3000);
 const ROOT_DIR = process.cwd();
@@ -397,31 +394,14 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '1mb' }));
 
-  // Healthcheck & runtime status for Google Cloud Run / Load Balancers
+  // Healthcheck for Google Cloud Run / Load Balancers
   app.get('/healthz', (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     res.status(200).json({
       ok: true,
       service: 'baraem-qiraa',
-      storageDriver: getActiveStorageDriver(),
-      licenseEnforcement: isLicenseEnforcementRequired() ? 'required' : 'optional',
-      configuredDomain: getConfiguredPublicHost(),
     });
   });
-
-  // Safe non-secret public runtime info (supports custom domains like qiraa.brotes.com)
-  app.get('/api/app-config', (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    res.json({
-      publicBaseUrl: resolvePublicBaseUrl(req),
-      configuredDomain: getConfiguredPublicHost(),
-      storageDriver: getActiveStorageDriver(),
-      licenseEnforcement: isLicenseEnforcementRequired() ? 'required' : 'optional',
-    });
-  });
-
-  registerWebShareRoutes(app);
-  registerLicenseRoutes(app);
 
   // Serve generated audio files with ETag revalidation so replaced files update immediately
   app.use(
@@ -952,7 +932,7 @@ async function startServer() {
   });
 
   // Guard unmatched API routes before SPA fallback
-  app.all('/api/*', (_req: Request, res: Response) => {
+  app.use('/api', (_req: Request, res: Response) => {
     res.status(404).json({ error: 'نقطة النهاية المطلوبة غير موجودة.' });
   });
 
@@ -977,7 +957,11 @@ async function startServer() {
         },
       })
     );
-    app.get('*', (_req: Request, res: Response) => {
+    app.use((req: Request, res: Response, next) => {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        next();
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.resolve(distDir, 'index.html'));
     });

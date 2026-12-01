@@ -23,9 +23,6 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/public ./public
 COPY --from=builder /app/server.ts ./server.ts
-COPY --from=builder /app/serverStorage.ts ./serverStorage.ts
-COPY --from=builder /app/serverWebShare.ts ./serverWebShare.ts
-COPY --from=builder /app/serverLicense.ts ./serverLicense.ts
 
 EXPOSE 8080
 

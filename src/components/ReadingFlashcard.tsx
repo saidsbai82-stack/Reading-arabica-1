@@ -9,10 +9,11 @@ import { ReadingItem } from '../data/arabicCurriculum';
 import {
   speakArabic,
   speakSyllable,
-  stopActiveAudio,
   hasArabicMadd,
   soundManager,
   triggerCelebrationConfetti,
+  subscribeAudioPlayback,
+  getAudioPlaybackState,
 } from '../utils/audioSystem';
 import { renderArabicHighlighted } from '../utils/arabicHighlighter';
 import { WordCartoonIllustration } from './WordCartoonIllustration';
@@ -44,7 +45,10 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
   fontName = 'صقال مجلة',
   onOpenFontPicker,
 }) => {
-  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [isSpeaking, setIsSpeaking] = useState(() => {
+    const state = getAudioPlaybackState();
+    return state.isPlaying && state.sourceTag !== 'syllable';
+  });
   const [showBreakdown, setShowBreakdown] = useState(false);
   const [speakingSyllableIndex, setSpeakingSyllableIndex] = useState<number | null>(null);
   const playbackTokenRef = useRef(0);
@@ -54,12 +58,25 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
     item.categoryTitle?.includes('مد') ||
     hasArabicMadd(item.text);
 
-  // Reset breakdown and stop any active audio when switching to a new card
+  // Sync visual speaking state across all interactive triggers (sidebar letter selection, arrows, card tap)
+  React.useEffect(() => {
+    return subscribeAudioPlayback((state) => {
+      if (!state.isPlaying) {
+        setIsSpeaking(false);
+        return;
+      }
+      if (state.sourceTag === 'syllable') {
+        setIsSpeaking(false);
+      } else {
+        setIsSpeaking(true);
+      }
+    });
+  }, []);
+
+  // Reset breakdown when switching to a new card (audio switching is coordinated cleanly by caller)
   React.useEffect(() => {
     playbackTokenRef.current += 1;
-    stopActiveAudio();
     setShowBreakdown(false);
-    setIsSpeaking(false);
     setSpeakingSyllableIndex(null);
   }, [item.id]);
 
@@ -68,11 +85,17 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
     const token = ++playbackTokenRef.current;
     setSpeakingSyllableIndex(null);
     setIsSpeaking(true);
-    speakArabic(item.audioPrompt || item.text, speechRate, () => {
-      if (playbackTokenRef.current === token) {
-        setIsSpeaking(false);
-      }
-    }, isWordWithMadd);
+    speakArabic(
+      item.audioPrompt || item.text,
+      speechRate,
+      () => {
+        if (playbackTokenRef.current === token) {
+          setIsSpeaking(false);
+        }
+      },
+      isWordWithMadd,
+      { sourceTag: 'card' }
+    );
   };
 
   const handleSyllableClick = (syl: string, index: number) => {
@@ -126,18 +149,28 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
               className="text-center select-text my-auto animate-slide-rtl w-full"
             >
               {!showBreakdown ? (
-                /* Pure connected Arabic text with target letter highlighted in contrasting color */
+                /* Pure connected Arabic text with target letter highlighted — tap directly to hear pronunciation */
                 <div className="flex flex-col items-center">
-                  <div
-                    className={`${fontClass} text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-tight text-center tracking-normal drop-shadow-xs transition duration-200 select-text`}
+                  <button
+                    type="button"
+                    onClick={handleSpeak}
+                    className={`group rounded-3xl px-4 py-2 transition duration-200 cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 active:scale-95 ${
+                      isSpeaking ? 'scale-105 bg-amber-100/40 dark:bg-amber-900/20' : 'hover:scale-103 hover:bg-amber-50/40 dark:hover:bg-slate-800/30'
+                    }`}
+                    title="اضغط للاستماع إلى النطق"
+                    aria-label={`اضغط للاستماع: ${item.text}`}
                   >
-                    {renderArabicHighlighted(
-                      item.text,
-                      targetLetterChar,
-                      'text-rose-600 dark:text-rose-400 font-black',
-                      'text-blue-700 dark:text-blue-300'
-                    )}
-                  </div>
+                    <div
+                      className={`${fontClass} text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-tight text-center tracking-normal drop-shadow-xs transition duration-200`}
+                    >
+                      {renderArabicHighlighted(
+                        item.text,
+                        targetLetterChar,
+                        'text-rose-600 dark:text-rose-400 font-black',
+                        'text-blue-700 dark:text-blue-300'
+                      )}
+                    </div>
+                  </button>
                 </div>
               ) : (
                 /* Word header (optional full-word tap) + separated interactive syllable cards (tap plays ONLY that syllable) */

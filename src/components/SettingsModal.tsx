@@ -6,13 +6,14 @@
 import React from 'react';
 import { X, Volume2, Gauge, Palette, Check } from 'lucide-react';
 import { soundManager } from '../utils/audioSystem';
-import { LicenseActivationCard, LicenseStatusSummary } from './LicenseGate';
 
 interface SettingsModalProps {
   isOpen: boolean;
   onClose: () => void;
   isMuted: boolean;
   onToggleMute: () => void;
+  autoSpeak?: boolean;
+  onToggleAutoSpeak?: () => void;
   speechRate: number;
   onSpeechRateChange: (rate: number) => void;
   colorCoded: boolean;
@@ -24,9 +25,6 @@ interface SettingsModalProps {
   selectedFontId?: string;
   onOpenFontPicker?: () => void;
   onOpenVoiceStudio?: () => void;
-  isGuestSession?: boolean;
-  licenseStatus?: LicenseStatusSummary | null;
-  onLicenseStatusUpdated?: (next: LicenseStatusSummary) => void;
 }
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
@@ -34,6 +32,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onClose,
   isMuted,
   onToggleMute,
+  autoSpeak = true,
+  onToggleAutoSpeak,
   speechRate,
   onSpeechRateChange,
   colorCoded,
@@ -45,9 +45,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   selectedFontId: _selectedFontId,
   onOpenFontPicker,
   onOpenVoiceStudio: _onOpenVoiceStudio,
-  isGuestSession = false,
-  licenseStatus = null,
-  onLicenseStatusUpdated,
 }) => {
   if (!isOpen) return null;
 
@@ -98,6 +95,37 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
             </button>
           </div>
+
+          {/* Interactive Auto-Pronunciation Toggle */}
+          {onToggleAutoSpeak && (
+            <div className="bg-white p-3.5 rounded-2xl border border-amber-200 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 bg-emerald-100 text-emerald-800 rounded-xl">
+                  <Volume2 className="w-5 h-5" />
+                </div>
+                <div>
+                  <span className="text-sm font-bold text-slate-900 block">النطق الصوتي التفاعلي</span>
+                  <span className="text-xs text-slate-500">نطق الحرف أو الكلمة تلقائياً عند الاختيار</span>
+                </div>
+              </div>
+
+              <button
+                onClick={() => {
+                  soundManager.playClick();
+                  onToggleAutoSpeak();
+                }}
+                className={`w-12 h-6 rounded-full p-1 transition cursor-pointer ${
+                  autoSpeak ? 'bg-emerald-500' : 'bg-slate-300'
+                }`}
+              >
+                <div
+                  className={`bg-white w-4 h-4 rounded-full shadow-md transform transition ${
+                    autoSpeak ? '-translate-x-6' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           {/* Voice Speech Speed */}
           <div className="bg-white p-3.5 rounded-2xl border border-amber-200">
@@ -188,11 +216,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </button>
             )}
           </div>
-
-          {/* Standalone Independent License Key Section (Primary App only) */}
-          {!isGuestSession && onLicenseStatusUpdated && (
-            <LicenseActivationCard status={licenseStatus} onStatusUpdated={onLicenseStatusUpdated} />
-          )}
         </div>
 
         {/* Footer */}

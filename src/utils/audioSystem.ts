@@ -25,6 +25,9 @@ export const soundManager = {
 
   toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.muted) {
+      stopActiveAudio();
+    }
     return this.muted;
   },
 
@@ -298,13 +301,57 @@ interface OfflineManifestData {
   entries?: Record<string, OfflineManifestRecord>;
 }
 
+export interface AudioPlaybackState {
+  isPlaying: boolean;
+  text: string | null;
+  sourceTag: string | null;
+}
+
+export interface SpeakArabicOptions {
+  sourceTag?: string;
+}
+
 let offlineAudioIntegrated = false;
+let manifestLoadedOnce = false;
+let manifestLoadPromise: Promise<{ offlineIntegrated: boolean; approvedCount: number }> | null = null;
 let approvedAudioLookup = new Map<string, string>();
 let activeAudioElement: HTMLAudioElement | null = null;
+let activePlaybackToken = 0;
+let currentPlaybackState: AudioPlaybackState = {
+  isPlaying: false,
+  text: null,
+  sourceTag: null,
+};
+const playbackListeners = new Set<(state: AudioPlaybackState) => void>();
+
+function setPlaybackState(next: AudioPlaybackState): void {
+  currentPlaybackState = next;
+  playbackListeners.forEach((listener) => {
+    try {
+      listener(next);
+    } catch {
+      // Ignore listener errors
+    }
+  });
+}
+
+export function getAudioPlaybackState(): AudioPlaybackState {
+  return currentPlaybackState;
+}
+
+export function subscribeAudioPlayback(listener: (state: AudioPlaybackState) => void): () => void {
+  playbackListeners.add(listener);
+  return () => {
+    playbackListeners.delete(listener);
+  };
+}
 
 export function stopActiveAudio(): void {
+  activePlaybackToken += 1;
   if (activeAudioElement) {
     try {
+      activeAudioElement.onended = null;
+      activeAudioElement.onerror = null;
       activeAudioElement.pause();
       activeAudioElement.currentTime = 0;
     } catch {
@@ -319,6 +366,9 @@ export function stopActiveAudio(): void {
       // Ignore speechSynthesis cancel errors
     }
   }
+  if (currentPlaybackState.isPlaying || currentPlaybackState.text !== null) {
+    setPlaybackState({ isPlaying: false, text: null, sourceTag: null });
+  }
 }
 
 export async function refreshOfflineAudioManifest(): Promise<{
@@ -326,42 +376,52 @@ export async function refreshOfflineAudioManifest(): Promise<{
   approvedCount: number;
 }> {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    manifestLoadedOnce = true;
     return { offlineIntegrated: false, approvedCount: 0 };
   }
 
-  try {
-    const res = await fetch(`/assets/audio/elevenlabs/manifest.json?t=${Date.now()}`, {
-      cache: 'no-store',
-    });
-    if (!res.ok) {
-      return { offlineIntegrated: offlineAudioIntegrated, approvedCount: approvedAudioLookup.size };
-    }
-    const data = (await res.json()) as OfflineManifestData;
-    const nextMap = new Map<string, string>();
-    let approvedCount = 0;
+  const runFetch = async () => {
+    try {
+      const res = await fetch(`/assets/audio/elevenlabs/manifest.json?t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (!res.ok) {
+        manifestLoadedOnce = true;
+        return { offlineIntegrated: offlineAudioIntegrated, approvedCount: approvedAudioLookup.size };
+      }
+      const data = (await res.json()) as OfflineManifestData;
+      const nextMap = new Map<string, string>();
+      let approvedCount = 0;
 
-    if (data.entries && typeof data.entries === 'object') {
-      for (const rec of Object.values(data.entries)) {
-        if (rec && rec.status === 'approved' && rec.filename && /^[a-zA-Z0-9_.-]+\.mp3$/.test(rec.filename)) {
-          const ver = encodeURIComponent(rec.generatedAt || data.updatedAt || '1');
-          const url = `/assets/audio/elevenlabs/${rec.filename}?v=${ver}`;
-          const rawKey = rec.text?.trim();
-          const normKey = rawKey ? normalizeLookupKey(rawKey) : '';
-          const spokenKey = rec.spokenText ? normalizeLookupKey(rec.spokenText) : '';
-          if (rawKey) nextMap.set(rawKey, url);
-          if (normKey) nextMap.set(normKey, url);
-          if (spokenKey) nextMap.set(spokenKey, url);
-          approvedCount++;
+      if (data.entries && typeof data.entries === 'object') {
+        for (const rec of Object.values(data.entries)) {
+          if (rec && rec.status === 'approved' && rec.filename && /^[a-zA-Z0-9_.-]+\.mp3$/.test(rec.filename)) {
+            const ver = encodeURIComponent(rec.generatedAt || data.updatedAt || '1');
+            const url = `/assets/audio/elevenlabs/${rec.filename}?v=${ver}`;
+            const rawKey = rec.text?.trim();
+            const normKey = rawKey ? normalizeLookupKey(rawKey) : '';
+            const spokenKey = rec.spokenText ? normalizeLookupKey(rec.spokenText) : '';
+            if (rawKey) nextMap.set(rawKey, url);
+            if (normKey) nextMap.set(normKey, url);
+            if (spokenKey) nextMap.set(spokenKey, url);
+            approvedCount++;
+          }
         }
       }
-    }
 
-    approvedAudioLookup = nextMap;
-    offlineAudioIntegrated = Boolean(data.offlineIntegrated);
-    return { offlineIntegrated: offlineAudioIntegrated, approvedCount };
-  } catch {
-    return { offlineIntegrated: offlineAudioIntegrated, approvedCount: approvedAudioLookup.size };
-  }
+      approvedAudioLookup = nextMap;
+      offlineAudioIntegrated = Boolean(data.offlineIntegrated);
+      manifestLoadedOnce = true;
+      return { offlineIntegrated: offlineAudioIntegrated, approvedCount };
+    } catch {
+      manifestLoadedOnce = true;
+      return { offlineIntegrated: offlineAudioIntegrated, approvedCount: approvedAudioLookup.size };
+    }
+  };
+
+  const promise = runFetch();
+  manifestLoadPromise = promise;
+  return promise;
 }
 
 if (typeof window !== 'undefined') {
@@ -377,16 +437,27 @@ export function speakArabic(
   text: string,
   rate: number = 0.9,
   onEnd?: () => void,
-  isExplicitMadd?: boolean
+  isExplicitMadd?: boolean,
+  options?: SpeakArabicOptions
 ): void {
   if (typeof window === 'undefined') {
     if (onEnd) onEnd();
     return;
   }
 
-  const runSpeechSynthesisFallback = (spokenText: string, cleanText: string) => {
+  const sourceTag = options?.sourceTag ?? 'card';
+
+  const finishPlayback = (token: number) => {
+    if (activePlaybackToken === token) {
+      setPlaybackState({ isPlaying: false, text: null, sourceTag: null });
+    }
+    if (onEnd) onEnd();
+  };
+
+  const runSpeechSynthesisFallback = (spokenText: string, cleanText: string, token: number) => {
+    if (activePlaybackToken !== token) return;
     if (!('speechSynthesis' in window)) {
-      if (onEnd) onEnd();
+      finishPlayback(token);
       return;
     }
 
@@ -429,20 +500,24 @@ export function speakArabic(
         utterance.rate = Math.max(0.55, Math.min(effectiveRate, 1.1));
       }
 
-      if (onEnd) {
-        utterance.onend = () => onEnd();
-        utterance.onerror = () => onEnd();
-      }
+      let ended = false;
+      const done = () => {
+        if (ended) return;
+        ended = true;
+        finishPlayback(token);
+      };
+      utterance.onend = done;
+      utterance.onerror = done;
 
       try {
         window.speechSynthesis.speak(utterance);
       } catch (e) {
         console.warn('Speech synthesis error:', e);
-        if (onEnd) onEnd();
+        done();
       }
     } catch (e) {
       console.warn('Speech synthesis error:', e);
-      if (onEnd) onEnd();
+      finishPlayback(token);
     }
   };
 
@@ -455,42 +530,66 @@ export function speakArabic(
       return;
     }
 
+    const token = ++activePlaybackToken;
+    setPlaybackState({ isPlaying: true, text: cleanText, sourceTag });
+
     let spokenText = cleanText === 'ديدي' ? 'دِيدِي' : cleanText;
     spokenText = expandShaddahForReading(spokenText);
 
-    if (offlineAudioIntegrated) {
-      const matchedUrl = findApprovedAudioUrl(text, cleanText, spokenText);
+    const startAudioOrFallback = () => {
+      if (activePlaybackToken !== token) return;
 
-      if (matchedUrl) {
-        const audio = new Audio(matchedUrl);
-        activeAudioElement = audio;
-        audio.playbackRate = Math.max(0.75, Math.min(1.15, rate / 0.85));
+      if (offlineAudioIntegrated) {
+        const matchedUrl = findApprovedAudioUrl(text, cleanText, spokenText);
 
-        let finished = false;
-        const finishOnce = () => {
-          if (finished) return;
-          finished = true;
-          if (activeAudioElement === audio) activeAudioElement = null;
-          if (onEnd) onEnd();
-        };
+        if (matchedUrl) {
+          const audio = new Audio(matchedUrl);
+          activeAudioElement = audio;
+          audio.playbackRate = Math.max(0.75, Math.min(1.15, rate / 0.85));
 
-        audio.onended = finishOnce;
-        audio.onerror = () => {
-          if (activeAudioElement === audio) activeAudioElement = null;
-          runSpeechSynthesisFallback(spokenText, cleanText);
-        };
+          let finished = false;
+          const finishOnce = () => {
+            if (finished) return;
+            finished = true;
+            if (activeAudioElement === audio) activeAudioElement = null;
+            finishPlayback(token);
+          };
 
-        audio.play().catch(() => {
-          if (activeAudioElement === audio) activeAudioElement = null;
-          runSpeechSynthesisFallback(spokenText, cleanText);
-        });
-        return;
+          audio.onended = finishOnce;
+          audio.onerror = () => {
+            if (activeAudioElement === audio) activeAudioElement = null;
+            if (activePlaybackToken !== token) return;
+            runSpeechSynthesisFallback(spokenText, cleanText, token);
+          };
+
+          audio.play().catch((err: unknown) => {
+            if (activeAudioElement === audio) activeAudioElement = null;
+            if (activePlaybackToken !== token) return;
+            const errName = err && typeof err === 'object' && 'name' in err ? String((err as { name: unknown }).name) : '';
+            if (errName === 'NotAllowedError') {
+              finishPlayback(token);
+              return;
+            }
+            runSpeechSynthesisFallback(spokenText, cleanText, token);
+          });
+          return;
+        }
       }
+
+      runSpeechSynthesisFallback(spokenText, cleanText, token);
+    };
+
+    if (!manifestLoadedOnce && manifestLoadPromise) {
+      void manifestLoadPromise.then(() => {
+        startAudioOrFallback();
+      });
+      return;
     }
 
-    runSpeechSynthesisFallback(spokenText, cleanText);
+    startAudioOrFallback();
   } catch (e) {
     console.warn('Audio playback error:', e);
+    setPlaybackState({ isPlaying: false, text: null, sourceTag: null });
     if (onEnd) onEnd();
   }
 }
@@ -572,7 +671,7 @@ export function speakSyllable(
   }
   const normalizedSyllable = cleanSyl === 'دي' ? 'دِي' : cleanSyl;
   const isMaddSyllable = hasArabicMadd(normalizedSyllable);
-  speakArabic(normalizedSyllable, rate, onEnd, isMaddSyllable);
+  speakArabic(normalizedSyllable, rate, onEnd, isMaddSyllable, { sourceTag: 'syllable' });
 }
 
 // Lightweight Celebratory Confetti Burst Canvas

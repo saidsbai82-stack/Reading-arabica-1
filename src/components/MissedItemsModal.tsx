@@ -27,7 +27,17 @@ export const MissedItemsModal: React.FC<MissedItemsModalProps> = ({
   onStartFocusedPractice,
   speechRate,
 }) => {
+  const [speakingItemId, setSpeakingItemId] = React.useState<string | null>(null);
+
   if (!isOpen) return null;
+
+  const handlePlayItem = (item: ReadingItem) => {
+    soundManager.playClick();
+    setSpeakingItemId(item.id);
+    speakArabic(item.audioPrompt || item.text, speechRate, () => {
+      setSpeakingItemId((prev) => (prev === item.id ? null : prev));
+    });
+  };
 
   return (
     <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
@@ -62,49 +72,64 @@ export const MissedItemsModal: React.FC<MissedItemsModalProps> = ({
                 هذه القائمة تضم العناصر التي واجه الطالب صعوبة في قراءتها. يمكنك الاستماع إليها أو بدء جلسة تدريب مكثفة خاصة بها:
               </p>
 
-              {missedItems.map((item) => (
-                <div
-                  key={item.id}
-                  className="bg-white border-2 border-rose-200 rounded-2xl p-3 flex items-center justify-between shadow-2xs hover:border-rose-400 transition"
-                >
-                  <div className="flex items-center gap-3">
-                    <span className="font-arabic-reading text-3xl font-black text-rose-700 w-20 text-center">
-                      {item.text}
-                    </span>
-                    <div>
-                      <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
-                        {item.categoryTitle}
+              {missedItems.map((item) => {
+                const isSpeaking = speakingItemId === item.id;
+                return (
+                  <div
+                    key={item.id}
+                    className={`bg-white border-2 rounded-2xl p-3 flex items-center justify-between shadow-2xs transition ${
+                      isSpeaking
+                        ? 'border-amber-500 ring-2 ring-amber-200 bg-amber-50/40'
+                        : 'border-rose-200 hover:border-rose-400'
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handlePlayItem(item)}
+                      className="flex items-center gap-3 flex-1 text-right cursor-pointer rounded-xl py-0.5 transition hover:opacity-90"
+                      title={`استماع إلى ${item.text}`}
+                    >
+                      <span className="font-arabic-reading text-3xl font-black text-rose-700 w-20 text-center shrink-0">
+                        {item.text}
                       </span>
-                      {item.explanation && (
-                        <p className="text-[11px] text-slate-500 mt-0.5 font-medium">{item.explanation}</p>
-                      )}
+                      <div>
+                        <span className="text-xs font-bold text-slate-700 bg-slate-100 px-2 py-0.5 rounded-md">
+                          {item.categoryTitle}
+                        </span>
+                        {item.explanation && (
+                          <p className="text-[11px] text-slate-500 mt-0.5 font-medium">{item.explanation}</p>
+                        )}
+                      </div>
+                    </button>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handlePlayItem(item)}
+                        className={`p-2 rounded-xl transition cursor-pointer ${
+                          isSpeaking
+                            ? 'bg-amber-100 text-amber-700 animate-pulse'
+                            : 'bg-blue-50 hover:bg-blue-100 text-blue-700'
+                        }`}
+                        title="استماع"
+                      >
+                        <Volume2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundManager.playSuccess();
+                          onRemoveMissedItem(item.id);
+                        }}
+                        className="p-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl transition cursor-pointer"
+                        title="تم إتقانها"
+                      >
+                        <CheckCircle2 className="w-4 h-4" />
+                      </button>
                     </div>
                   </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      onClick={() => {
-                        soundManager.playClick();
-                        speakArabic(item.audioPrompt || item.text, speechRate);
-                      }}
-                      className="p-2 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-xl transition cursor-pointer"
-                      title="استماع"
-                    >
-                      <Volume2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => {
-                        soundManager.playSuccess();
-                        onRemoveMissedItem(item.id);
-                      }}
-                      className="p-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-xl transition cursor-pointer"
-                      title="تم إتقانها"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </>
           )}
         </div>
