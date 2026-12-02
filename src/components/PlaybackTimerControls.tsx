@@ -6,6 +6,7 @@
 import React from 'react';
 import { Play, Pause, Clock, Plus, Minus, RotateCcw } from 'lucide-react';
 import { soundManager } from '../utils/audioSystem';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface PlaybackTimerControlsProps {
   durationSeconds: number;
@@ -24,6 +25,7 @@ export const PlaybackTimerControls: React.FC<PlaybackTimerControlsProps> = ({
   remainingTime,
   onResetTimer,
 }) => {
+  const { t } = useLanguage();
   const percent = Math.min(100, Math.max(0, (remainingTime / durationSeconds) * 100));
 
   const handleDecrease = () => {
@@ -42,13 +44,13 @@ export const PlaybackTimerControls: React.FC<PlaybackTimerControlsProps> = ({
 
   return (
     <div className="w-full max-w-2xl mx-auto my-2 px-3 flex flex-col gap-2">
-      {/* Top Countdown Bar & Digital Display (as in user screenshot) */}
+      {/* Top Countdown Bar & Digital Display */}
       <div className="flex items-center gap-2 bg-white/80 backdrop-blur-xs border border-amber-200 rounded-2xl px-3 py-1.5 shadow-xs">
         {/* Stopwatch icon + numbers */}
         <div className="flex items-center gap-1.5 shrink-0 bg-rose-50 border border-rose-200 text-rose-700 px-2.5 py-1 rounded-xl font-mono font-black text-sm">
           <Clock className="w-4 h-4 text-rose-600" />
           <span>{remainingTime.toFixed(1)}</span>
-          <span className="text-[10px] font-sans">ث</span>
+          <span className="text-[10px] font-sans">{t.timer.secShort}</span>
         </div>
 
         {/* Dynamic Countdown Bar */}
@@ -67,7 +69,7 @@ export const PlaybackTimerControls: React.FC<PlaybackTimerControlsProps> = ({
             onResetTimer();
           }}
           className="p-1 rounded-lg hover:bg-slate-100 text-slate-500 transition cursor-pointer"
-          title="إعادة ضبط العداد"
+          title={t.timer.resetTitle}
         >
           <RotateCcw className="w-3.5 h-3.5" />
         </button>
@@ -75,26 +77,26 @@ export const PlaybackTimerControls: React.FC<PlaybackTimerControlsProps> = ({
 
       {/* Speed Selector & Play/Pause Button Controls */}
       <div className="flex items-center justify-between gap-2 flex-wrap sm:flex-nowrap">
-        {/* Duration Controller: مدة عرض الكلمة with - and + */}
+        {/* Duration Controller with - and + */}
         <div className="flex items-center gap-2 bg-white/90 border border-amber-200 rounded-2xl px-3 py-1.5 shadow-xs">
-          <span className="text-xs font-bold text-amber-900">مدة العرض:</span>
+          <span className="text-xs font-bold text-amber-900">{t.timer.displayDuration}</span>
           <div className="flex items-center gap-1">
             <button
               onClick={handleDecrease}
               disabled={durationSeconds <= 1}
               className="w-7 h-7 bg-amber-100 hover:bg-amber-200 text-amber-900 disabled:opacity-40 rounded-lg flex items-center justify-center font-black transition cursor-pointer"
-              title="تقليل الوقت"
+              title={t.timer.decreaseTime}
             >
               <Minus className="w-3.5 h-3.5" />
             </button>
-            <span className="w-12 text-center font-black text-sm text-slate-800">
-              {durationSeconds} ثوانٍ
+            <span className="min-w-14 px-1 text-center font-black text-sm text-slate-800">
+              {durationSeconds} {t.timer.secondsUnit}
             </span>
             <button
               onClick={handleIncrease}
               disabled={durationSeconds >= 20}
               className="w-7 h-7 bg-amber-100 hover:bg-amber-200 text-amber-900 disabled:opacity-40 rounded-lg flex items-center justify-center font-black transition cursor-pointer"
-              title="زيادة الوقت"
+              title={t.timer.increaseTime}
             >
               <Plus className="w-3.5 h-3.5" />
             </button>
@@ -117,12 +119,12 @@ export const PlaybackTimerControls: React.FC<PlaybackTimerControlsProps> = ({
             {isPlaying ? (
               <>
                 <Pause className="w-4 h-4 fill-white" />
-                <span>إيقاف مؤقت</span>
+                <span>{t.timer.pause}</span>
               </>
             ) : (
               <>
                 <Play className="w-4 h-4 fill-white" />
-                <span>تشغيل تلقائي</span>
+                <span>{t.timer.autoPlay}</span>
               </>
             )}
           </button>

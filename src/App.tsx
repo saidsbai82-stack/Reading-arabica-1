@@ -28,7 +28,23 @@ import {
   hasArabicMadd,
 } from './utils/audioSystem';
 import { computeEncouragementBadges } from './data/encouragementBadges';
-import { Trophy, Sparkles } from 'lucide-react';
+import { Sparkles, Lock, KeyRound, X } from 'lucide-react';
+import { onAuthStateChanged, signOut, User } from 'firebase/auth';
+import { auth, testConnection } from './firebase';
+import {
+  AccessGrantRecord,
+  checkUserIsAdmin,
+  claimPreapprovedEmailIfAny,
+  GUEST_ALLOWED_LETTER_IDS,
+  InviteCodeRecord,
+  isGuestLetterAllowed,
+  PreapprovedEmailRecord,
+  subscribeToAdminCollections,
+  subscribeToMyAccessGrant,
+} from './services/accessControl';
+import { AuthAccessGate } from './components/AuthAccessGate';
+import { AdminAccessModal } from './components/AdminAccessModal';
+import { useLanguage } from './i18n/LanguageContext';
 
 interface StudentProgressStats {
   totalSuccessCount: number;
@@ -71,10 +87,40 @@ const saveStatsForStudent = (studentId: string, stats: StudentProgressStats) => 
   }
 };
 
-export default function App() {
+interface ReadingGameWorkspaceProps {
+  authUser: User | null;
+  isAdmin: boolean;
+  isGuestMode: boolean;
+  pendingRequestsCount: number;
+  onOpenAdminModal: () => void;
+  onSignOut: () => void;
+  onRequestFullAccess: () => void;
+}
+
+function ReadingGameWorkspace({
+  authUser,
+  isAdmin,
+  isGuestMode,
+  pendingRequestsCount,
+  onOpenAdminModal,
+  onSignOut,
+  onRequestFullAccess,
+}: ReadingGameWorkspaceProps) {
+  const { lang, dir, t } = useLanguage();
   const [currentLetter, setCurrentLetter] = useState<LetterData>(ARABIC_LETTERS[0]); // Default 'د' (first letter in new order)
+  const [lockedLetterPrompt, setLockedLetterPrompt] = useState<LetterData | null>(null);
   const [syllableFilter, setSyllableFilter] = useState<'all' | 'sakina' | 'mushaddada' | 'al'>('all');
   const [currentIndex, setCurrentIndex] = useState<number>(0);
+
+  // Enforce Dal/Meem restriction whenever in guest mode
+  useEffect(() => {
+    if (isGuestMode && !isGuestLetterAllowed(currentLetter.id)) {
+      const dalLetter = ARABIC_LETTERS.find((l) => l.id === 'daal') || ARABIC_LETTERS[0];
+      setCustomItems(null);
+      setCurrentLetter(dalLetter);
+      setCurrentIndex(0);
+    }
+  }, [isGuestMode, currentLetter.id]);
 
   // Registered Students State
   const [students, setStudents] = useState<Student[]>(() => loadStudents());
@@ -157,15 +203,18 @@ export default function App() {
 
   // Compute total earned badges based on authentic challenging criteria
   const earnedBadgesCount = useMemo(() => {
-    const badges = computeEncouragementBadges({
-      totalSuccessCount,
-      totalAttempts,
-      masteredLetterCount: masteredLetterIds.size,
-      currentStreak,
-      missedResolvedCount,
-    });
+    const badges = computeEncouragementBadges(
+      {
+        totalSuccessCount,
+        totalAttempts,
+        masteredLetterCount: masteredLetterIds.size,
+        currentStreak,
+        missedResolvedCount,
+      },
+      lang
+    );
     return badges.filter((b) => b.earned).length;
-  }, [totalSuccessCount, totalAttempts, masteredLetterIds.size, currentStreak, missedResolvedCount]);
+  }, [totalSuccessCount, totalAttempts, masteredLetterIds.size, currentStreak, missedResolvedCount, lang]);
 
   // Modals & Drawers
   const [isLetterDrawerOpen, setIsLetterDrawerOpen] = useState<boolean>(false);
@@ -326,20 +375,26 @@ export default function App() {
 
     // Check if a new encouragement badge is earned!
     try {
-      const prevBadges = computeEncouragementBadges({
-        totalSuccessCount,
-        totalAttempts,
-        masteredLetterCount: masteredLetterIds.size,
-        currentStreak,
-        missedResolvedCount,
-      });
-      const newBadges = computeEncouragementBadges({
-        totalSuccessCount: nextSuccess,
-        totalAttempts: nextAttempts,
-        masteredLetterCount: nextMasteredCount,
-        currentStreak: nextStreak,
-        missedResolvedCount: nextMissedResolved,
-      });
+      const prevBadges = computeEncouragementBadges(
+        {
+          totalSuccessCount,
+          totalAttempts,
+          masteredLetterCount: masteredLetterIds.size,
+          currentStreak,
+          missedResolvedCount,
+        },
+        lang
+      );
+      const newBadges = computeEncouragementBadges(
+        {
+          totalSuccessCount: nextSuccess,
+          totalAttempts: nextAttempts,
+          masteredLetterCount: nextMasteredCount,
+          currentStreak: nextStreak,
+          missedResolvedCount: nextMissedResolved,
+        },
+        lang
+      );
 
       const newlyUnlocked = newBadges.find(
         (nb) => nb.earned && !prevBadges.find((ob) => ob.id === nb.id && ob.earned)
@@ -397,6 +452,10 @@ export default function App() {
   // Letter & Stage selection:
   // Jumps directly to the selected stage while maintaining the complete automatic sequence and pronouncing immediately!
   const handleSelectLetter = (letter: LetterData) => {
+    if (isGuestMode && !isGuestLetterAllowed(letter.id)) {
+      setLockedLetterPrompt(letter);
+      return;
+    }
     const nextItems = getAllOrderedItemsForLetter(letter, syllableFilter);
     setCustomItems(null);
     setCurrentLetter(letter);
@@ -566,6 +625,7 @@ export default function App() {
 
   return (
     <div
+      dir={dir}
       className={`relative min-h-screen flex flex-col justify-between overflow-x-hidden transition-colors duration-500 ${
         isDarkMode ? 'dark bg-slate-950 text-slate-100' : 'bg-amber-50/20 text-slate-900'
       }`}
@@ -610,7 +670,7 @@ export default function App() {
         onToggleFullscreen={toggleFullscreen}
         onOpenLetterDrawer={() => setIsLetterDrawerOpen(true)}
         onOpenFontPicker={() => setIsFontModalOpen(true)}
-        currentFontName={selectedFont.name}
+        currentFontName={lang === 'ar' ? selectedFont.name : selectedFont.enName}
         syllableFilter={syllableFilter}
         onSelectSyllableFilter={handleSelectSyllableFilter}
         isDarkMode={isDarkMode}
@@ -620,6 +680,14 @@ export default function App() {
         activeStudent={activeStudent}
         speechRate={speechRate}
         onSpeechRateChange={setSpeechRate}
+        userEmail={authUser?.email || null}
+        userDisplayName={authUser?.displayName || null}
+        isAdmin={isAdmin}
+        pendingRequestsCount={pendingRequestsCount}
+        onOpenAdminModal={onOpenAdminModal}
+        onSignOut={onSignOut}
+        isGuestMode={isGuestMode}
+        onRequestFullAccess={onRequestFullAccess}
       />
 
       {/* Main Game Arena */}
@@ -636,14 +704,20 @@ export default function App() {
             onSelectMode={handleSelectStage}
             syllableFilter={syllableFilter}
             onSelectSyllableFilter={handleSelectSyllableFilter}
+            isGuestMode={isGuestMode}
+            allowedLetterIds={GUEST_ALLOWED_LETTER_IDS}
+            onLockedLetterClick={(letter) => setLockedLetterPrompt(letter)}
           />
 
           {/* Main Flashcard & Timer Column (In the center/left) */}
           <div className="flex-1 w-full flex flex-col justify-center items-center">
             {/* Custom practice alert banner */}
             {customItems && (
-              <div className="w-full max-w-xl bg-rose-100 border border-rose-300 text-rose-900 rounded-2xl px-4 py-1.5 mb-2 text-xs font-black flex items-center justify-between shadow-xs">
-                <span>🎯 جلسة تدريب مركّزة على كلمات التعثّر ({customItems.length} عنصر)</span>
+              <div className="w-full max-w-xl bg-rose-100 border border-rose-300 text-rose-900 rounded-2xl px-4 py-1.5 mb-2 text-xs font-black flex items-center justify-between gap-2 shadow-xs">
+                <span>
+                  {t.workspace.focusedPracticeBannerPrefix}
+                  {customItems.length} {t.workspace.focusedPracticeBannerSuffix}
+                </span>
                 <button
                   onClick={() => {
                     const baseItems = getAllOrderedItemsForLetter(currentLetter, syllableFilter);
@@ -653,9 +727,9 @@ export default function App() {
                     resetTimer();
                     pronounceItem(baseItems[0], 0);
                   }}
-                  className="bg-white hover:bg-rose-50 text-rose-700 px-2 py-0.5 rounded-lg border border-rose-200 transition"
+                  className="bg-white hover:bg-rose-50 text-rose-700 px-2 py-0.5 rounded-lg border border-rose-200 transition cursor-pointer shrink-0"
                 >
-                  العودة للدرس الأصلي
+                  {t.workspace.returnToLessonBtn}
                 </button>
               </div>
             )}
@@ -671,7 +745,7 @@ export default function App() {
               speechRate={speechRate}
               colorCoded={colorCoded}
               fontClass={selectedFont.cssClass}
-              fontName={selectedFont.name}
+              fontName={lang === 'ar' ? selectedFont.name : selectedFont.enName}
               onOpenFontPicker={() => setIsFontModalOpen(true)}
             />
 
@@ -701,10 +775,10 @@ export default function App() {
           >
             <div className="flex items-center gap-2.5">
               <span className="text-3xl filter drop-shadow-sm">{unlockedBadgeToast.icon}</span>
-              <div className="text-right">
+              <div className="text-start">
                 <div className="text-[10px] text-amber-900 font-extrabold flex items-center gap-1">
                   <Sparkles className="w-3 h-3 text-amber-900 animate-spin" />
-                  <span>وسام تشجيع جديد مكتسب!</span>
+                  <span>{t.workspace.newBadgeToastHeader}</span>
                 </div>
                 <div className="text-sm sm:text-base font-black text-slate-950 leading-tight">
                   {unlockedBadgeToast.title}
@@ -712,7 +786,7 @@ export default function App() {
               </div>
             </div>
             <span className="text-xs bg-amber-950 text-yellow-300 px-3 py-1 rounded-xl font-bold shrink-0 shadow-xs">
-              عرض الأوسمة 🏆
+              {t.workspace.viewBadgesBtn}
             </span>
           </button>
         </div>
@@ -784,6 +858,12 @@ export default function App() {
         selectedFontId={selectedFont.id}
         onOpenFontPicker={() => setIsFontModalOpen(true)}
         onOpenVoiceStudio={() => setIsVoiceStudioOpen(true)}
+        userEmail={authUser?.email || null}
+        isAdmin={isAdmin}
+        onOpenAdminModal={onOpenAdminModal}
+        onSignOut={onSignOut}
+        isGuestMode={isGuestMode}
+        onRequestFullAccess={onRequestFullAccess}
       />
 
       <FontPickerModal
@@ -817,6 +897,258 @@ export default function App() {
         isOpen={isVoiceStudioOpen}
         onClose={() => setIsVoiceStudioOpen(false)}
       />
+
+      {/* Locked Letter Upgrade Prompt for Guest Visitors */}
+      {isGuestMode && lockedLetterPrompt && (
+        <div
+          dir={dir}
+          className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4"
+        >
+          <div className="bg-amber-50 border-3 border-amber-400 rounded-3xl w-full max-w-md shadow-2xl overflow-hidden animate-fadeIn">
+            <div className="bg-gradient-to-r from-amber-700 to-amber-900 text-white p-4 flex items-center justify-between">
+              <div className="flex items-center gap-2 font-black text-base">
+                <Lock className="w-5 h-5 text-yellow-200" />
+                <span>
+                  {t.letterSelector.letterPrefix}{' '}
+                  {lang === 'ar' ? lockedLetterPrompt.name : lockedLetterPrompt.transliteration} (
+                  {lockedLetterPrompt.isolated})
+                </span>
+              </div>
+              <button
+                onClick={() => setLockedLetterPrompt(null)}
+                className="p-1 rounded-xl bg-black/20 hover:bg-black/35 transition cursor-pointer"
+                aria-label={t.adminModal.closeAria}
+              >
+                <X className="w-5 h-5 text-white" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4 text-center">
+              <div className="w-16 h-16 mx-auto rounded-2xl bg-amber-100 border-2 border-amber-300 flex items-center justify-center">
+                <span dir="rtl" lang="ar" className="font-arabic-reading text-4xl font-black text-amber-900">
+                  {lockedLetterPrompt.isolated}
+                </span>
+              </div>
+              <p className="text-sm font-bold text-slate-700 leading-relaxed">
+                {t.workspace.lockedLetterFullNoticePrefix}{' '}
+                <span className="text-emerald-700 font-black">{t.workspace.guestFreeLabel}</span>{' '}
+                {t.workspace.lockedLetterFullNoticeMiddle}{' '}
+                <span className="font-black text-amber-950">{t.workspace.lockedLetterDal}</span>{' '}
+                {t.workspace.lockedLetterAnd}{' '}
+                <span className="font-black text-amber-950">{t.workspace.lockedLetterMeem}</span>{' '}
+                {t.workspace.lockedLetterFullNoticeEnd}
+              </p>
+
+              <div className="flex flex-col gap-2.5 pt-1">
+                <button
+                  onClick={() => {
+                    setLockedLetterPrompt(null);
+                    onRequestFullAccess();
+                  }}
+                  className="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm shadow-xs transition cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <KeyRound className="w-4 h-4" />
+                  <span>{t.workspace.unlockAllFullBtn}</span>
+                </button>
+                <button
+                  onClick={() => setLockedLetterPrompt(null)}
+                  className="w-full py-2 px-4 rounded-xl bg-white hover:bg-amber-100 text-amber-950 border border-amber-300 font-bold text-xs transition cursor-pointer"
+                >
+                  {t.workspace.continueGuestBtn}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
+  );
+}
+
+export default function App() {
+  const { t } = useLanguage();
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [isLoadingAuth, setIsLoadingAuth] = useState<boolean>(true);
+  const [isCheckingGrant, setIsCheckingGrant] = useState<boolean>(false);
+  const [isAdmin, setIsAdmin] = useState<boolean>(false);
+  const [accessGrant, setAccessGrant] = useState<AccessGrantRecord | null>(null);
+  const [isUnverifiedEmail, setIsUnverifiedEmail] = useState<boolean>(false);
+  const [fatalError, setFatalError] = useState<Error | null>(null);
+
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState<boolean>(false);
+  const [adminGrants, setAdminGrants] = useState<AccessGrantRecord[]>([]);
+  const [adminCodes, setAdminCodes] = useState<InviteCodeRecord[]>([]);
+  const [adminPreapprovals, setAdminPreapprovals] = useState<PreapprovedEmailRecord[]>([]);
+  const [isGuestTrial, setIsGuestTrial] = useState<boolean>(false);
+
+  useEffect(() => {
+    void testConnection();
+  }, []);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setIsLoadingAuth(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    let unsubGrant: (() => void) | null = null;
+    let unsubAdmin: (() => void) | null = null;
+
+    if (!authUser) {
+      setIsAdmin(false);
+      setAccessGrant(null);
+      setIsCheckingGrant(false);
+      setIsUnverifiedEmail(false);
+      setAdminGrants([]);
+      setAdminCodes([]);
+      setAdminPreapprovals([]);
+      setIsAdminModalOpen(false);
+      stopActiveAudio();
+      return () => {};
+    }
+
+    if (!authUser.emailVerified) {
+      setIsAdmin(false);
+      setAccessGrant(null);
+      setIsCheckingGrant(false);
+      setIsUnverifiedEmail(true);
+      stopActiveAudio();
+      return () => {};
+    }
+
+    setIsUnverifiedEmail(false);
+    setIsCheckingGrant(true);
+
+    const bootstrapUserAccess = async () => {
+      try {
+        const adminFlag = await checkUserIsAdmin(authUser);
+        if (cancelled) return;
+        setIsAdmin(adminFlag);
+
+        let initialGrantLoaded = adminFlag;
+        if (adminFlag) {
+          setIsCheckingGrant(false);
+          unsubAdmin = subscribeToAdminCollections(
+            (grants) => setAdminGrants(grants),
+            (codes) => setAdminCodes(codes),
+            (preapprovals) => setAdminPreapprovals(preapprovals),
+            (err) => setFatalError(err)
+          );
+        }
+
+        unsubGrant = subscribeToMyAccessGrant(
+          authUser.uid,
+          (grant) => {
+            if (cancelled) return;
+            setAccessGrant(grant);
+            if (!initialGrantLoaded) {
+              initialGrantLoaded = true;
+              setIsCheckingGrant(false);
+            }
+          },
+          (err) => {
+            if (!cancelled) {
+              setFatalError(err);
+            }
+          }
+        );
+
+        if (!adminFlag) {
+          await claimPreapprovedEmailIfAny(authUser);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setFatalError(err instanceof Error ? err : new Error(String(err)));
+          setIsCheckingGrant(false);
+        }
+      }
+    };
+
+    void bootstrapUserAccess();
+
+    return () => {
+      cancelled = true;
+      if (unsubGrant) unsubGrant();
+      if (unsubAdmin) unsubAdmin();
+    };
+  }, [authUser]);
+
+  const isAuthorized = Boolean(
+    authUser && authUser.emailVerified && (isAdmin || accessGrant?.status === 'approved')
+  );
+
+  useEffect(() => {
+    if (isAuthorized && isGuestTrial) {
+      setIsGuestTrial(false);
+    }
+  }, [isAuthorized, isGuestTrial]);
+
+  const handleSignOut = useCallback(async () => {
+    stopActiveAudio();
+    setIsAdminModalOpen(false);
+    setIsGuestTrial(false);
+    try {
+      await signOut(auth);
+    } catch {
+      // Ignore sign-out errors
+    }
+  }, []);
+
+  if (fatalError) {
+    throw fatalError;
+  }
+
+  const isGuestMode = !isAuthorized && isGuestTrial;
+  const showWorkspace = isAuthorized || isGuestMode;
+
+  if (!showWorkspace) {
+    return (
+      <AuthAccessGate
+        user={authUser}
+        isLoadingAuth={isLoadingAuth}
+        isCheckingGrant={isCheckingGrant}
+        grant={accessGrant}
+        authNotice={isUnverifiedEmail ? t.authGate.verifiedEmailNotice : null}
+        onEnterGuestTrial={() => {
+          stopActiveAudio();
+          setIsGuestTrial(true);
+        }}
+      />
+    );
+  }
+
+  const pendingRequestsCount = adminGrants.filter((g) => g.status === 'pending').length;
+
+  return (
+    <>
+      <ReadingGameWorkspace
+        authUser={authUser}
+        isAdmin={isAdmin}
+        isGuestMode={isGuestMode}
+        pendingRequestsCount={pendingRequestsCount}
+        onOpenAdminModal={() => setIsAdminModalOpen(true)}
+        onSignOut={handleSignOut}
+        onRequestFullAccess={() => {
+          stopActiveAudio();
+          setIsGuestTrial(false);
+        }}
+      />
+
+      {isAdmin && authUser && (
+        <AdminAccessModal
+          isOpen={isAdminModalOpen}
+          onClose={() => setIsAdminModalOpen(false)}
+          adminUid={authUser.uid}
+          adminEmail={authUser.email || ''}
+          grants={adminGrants}
+          codes={adminCodes}
+          preapprovals={adminPreapprovals}
+        />
+      )}
+    </>
   );
 }

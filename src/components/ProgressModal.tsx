@@ -4,10 +4,11 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import { X, Award, CheckCircle2, Trophy, RotateCcw, Sparkles, Star, Flame, Zap, Crown } from 'lucide-react';
+import { X, Award, CheckCircle2, Trophy, RotateCcw, Flame, Zap, Crown } from 'lucide-react';
 import { ARABIC_LETTERS } from '../data/arabicCurriculum';
 import { soundManager } from '../utils/audioSystem';
 import { computeEncouragementBadges, EncouragementBadge } from '../data/encouragementBadges';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ProgressModalProps {
   isOpen: boolean;
@@ -32,6 +33,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
   letterSuccessCounts = {},
   onResetStats,
 }) => {
+  const { lang, dir, t } = useLanguage();
   const [selectedCategory, setSelectedCategory] = useState<
     'all' | 'earned' | 'beginner' | 'skills' | 'perseverance' | 'mastery'
   >('all');
@@ -39,14 +41,17 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
   const accuracy = totalAttempts > 0 ? Math.round((totalSuccessCount / totalAttempts) * 100) : 0;
 
   const allBadges = useMemo(() => {
-    return computeEncouragementBadges({
-      totalSuccessCount,
-      totalAttempts,
-      masteredLetterCount: masteredLetterIds.size,
-      currentStreak,
-      missedResolvedCount,
-    });
-  }, [totalSuccessCount, totalAttempts, masteredLetterIds.size, currentStreak, missedResolvedCount]);
+    return computeEncouragementBadges(
+      {
+        totalSuccessCount,
+        totalAttempts,
+        masteredLetterCount: masteredLetterIds.size,
+        currentStreak,
+        missedResolvedCount,
+      },
+      lang
+    );
+  }, [totalSuccessCount, totalAttempts, masteredLetterIds.size, currentStreak, missedResolvedCount, lang]);
 
   const earnedCount = useMemo(() => allBadges.filter((b) => b.earned).length, [allBadges]);
 
@@ -59,45 +64,46 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
   const getTierBadge = (tier: EncouragementBadge['tier']) => {
     switch (tier) {
       case 'bronze':
-        return { label: 'برونزي', color: 'bg-amber-100 text-amber-900 border-amber-300' };
+        return { label: t.progressModal.tiers.bronze, color: 'bg-amber-100 text-amber-900 border-amber-300' };
       case 'silver':
-        return { label: 'فضي', color: 'bg-slate-200 text-slate-800 border-slate-300' };
+        return { label: t.progressModal.tiers.silver, color: 'bg-slate-200 text-slate-800 border-slate-300' };
       case 'gold':
-        return { label: 'ذهبي', color: 'bg-yellow-200 text-yellow-950 border-yellow-400' };
+        return { label: t.progressModal.tiers.gold, color: 'bg-yellow-200 text-yellow-950 border-yellow-400' };
       case 'diamond':
-        return { label: 'ماسي', color: 'bg-cyan-100 text-cyan-900 border-cyan-300' };
+        return { label: t.progressModal.tiers.diamond, color: 'bg-cyan-100 text-cyan-900 border-cyan-300' };
       case 'legendary':
-        return { label: 'تاج أسطوري', color: 'bg-purple-100 text-purple-950 border-purple-300' };
+        return { label: t.progressModal.tiers.legendary, color: 'bg-purple-100 text-purple-950 border-purple-300' };
     }
   };
 
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4">
+    <div
+      dir={dir}
+      className="fixed inset-0 z-50 bg-black/65 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4"
+    >
       <div className="bg-amber-50/95 border-3 border-amber-400 rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-fadeIn">
         {/* Header */}
-        <div className="bg-gradient-to-r from-amber-700 via-amber-800 to-indigo-900 text-white p-4 flex items-center justify-between">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-yellow-400/20 rounded-xl border border-yellow-300/40">
+        <div className="bg-gradient-to-r from-amber-700 via-amber-800 to-indigo-900 text-white p-4 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="p-2 bg-yellow-400/20 rounded-xl border border-yellow-300/40 shrink-0">
               <Trophy className="w-6 h-6 text-yellow-300 animate-bounce" />
             </div>
-            <div>
-              <h2 className="text-base sm:text-lg font-black flex items-center gap-2">
-                <span>سجل الإنجاز وأوسمة التتويج القرائية</span>
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-lg font-black flex items-center gap-2 flex-wrap">
+                <span>{t.progressModal.title}</span>
                 <span className="bg-yellow-400 text-amber-950 text-xs px-2.5 py-0.5 rounded-full font-black shadow-xs">
-                  {earnedCount} / {allBadges.length} وساماً مكتسباً
+                  {earnedCount} / {allBadges.length} {t.progressModal.earnedCounterSuffix}
                 </span>
               </h2>
-              <p className="text-[11px] text-amber-200">
-                أوسمة رفيعة تتطلب جهداً طويلاً ومثابرة حقيقية وتُمنح بعد تدريب متواصل
-              </p>
+              <p className="text-[11px] text-amber-200">{t.progressModal.subtitle}</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-xl bg-black/20 hover:bg-black/30 transition cursor-pointer text-white"
-            aria-label="إغلاق"
+            className="p-1.5 rounded-xl bg-black/20 hover:bg-black/30 transition cursor-pointer text-white shrink-0"
+            aria-label={t.progressModal.closeAria}
           >
             <X className="w-5 h-5" />
           </button>
@@ -108,28 +114,36 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
           {/* Top KPI Summary Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
             <div className="bg-white border-2 border-emerald-300 rounded-2xl p-3 text-center shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block">إجمالي المقروء بنجاح</span>
+              <span className="text-[11px] font-bold text-slate-500 block">
+                {t.progressModal.kpiSuccess}
+              </span>
               <span className="text-2xl sm:text-3xl font-black text-emerald-600 font-mono mt-0.5 block">
                 {totalSuccessCount}
               </span>
             </div>
 
             <div className="bg-white border-2 border-blue-300 rounded-2xl p-3 text-center shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block">نسبة الدقة والإتقان</span>
+              <span className="text-[11px] font-bold text-slate-500 block">
+                {t.progressModal.kpiAccuracy}
+              </span>
               <span className="text-2xl sm:text-3xl font-black text-blue-600 font-mono mt-0.5 block">
                 {accuracy}%
               </span>
             </div>
 
             <div className="bg-white border-2 border-amber-300 rounded-2xl p-3 text-center shadow-xs">
-              <span className="text-[11px] font-bold text-slate-500 block">الحروف المتقنة (15 نجاحاً)</span>
+              <span className="text-[11px] font-bold text-slate-500 block">
+                {t.progressModal.kpiMastered}
+              </span>
               <span className="text-2xl sm:text-3xl font-black text-amber-600 font-mono mt-0.5 block">
                 {masteredLetterIds.size} / 28
               </span>
             </div>
 
             <div className="bg-gradient-to-br from-yellow-50 to-amber-100 border-2 border-yellow-400 rounded-2xl p-3 text-center shadow-xs">
-              <span className="text-[11px] font-bold text-amber-900 block">الأوسمة المحققة بجدارة</span>
+              <span className="text-[11px] font-bold text-amber-900 block">
+                {t.progressModal.kpiBadges}
+              </span>
               <span className="text-2xl sm:text-3xl font-black text-amber-700 font-mono mt-0.5 block">
                 {earnedCount} 🏆
               </span>
@@ -138,23 +152,26 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
 
           {/* Letter Mastery Grid Map */}
           <div className="bg-white rounded-2xl p-3.5 border border-amber-200 shadow-xs">
-            <div className="flex items-center justify-between mb-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
               <h3 className="text-xs sm:text-sm font-extrabold text-amber-950 flex items-center gap-1.5">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>خارطة الحروف العربية المكتسبة ({masteredLetterIds.size} من 28)</span>
+                <span>
+                  {t.progressModal.mapTitle} ({masteredLetterIds.size} {t.progressModal.mapOf28})
+                </span>
               </h3>
               <span className="text-[10px] text-amber-900 font-bold bg-amber-100 px-2 py-0.5 rounded-lg border border-amber-200">
-                ⭐ إتقان الحرف يتطلب قراءة 15 عنصراً صحيحاً منه
+                {t.progressModal.mapRequirement}
               </span>
             </div>
             <div className="grid grid-cols-7 sm:grid-cols-14 gap-1.5">
               {ARABIC_LETTERS.map((l) => {
                 const isMastered = masteredLetterIds.has(l.id);
                 const count = letterSuccessCounts[l.id] || 0;
+                const letterDisplayName = lang === 'ar' ? l.name : l.transliteration;
                 return (
                   <div
                     key={l.id}
-                    title={`${l.name}: ${count}/15 عنصراً متقناً`}
+                    title={`${letterDisplayName}: ${count}/15 ${t.progressModal.itemsMasteredTooltip}`}
                     className={`aspect-square rounded-xl flex flex-col items-center justify-center border font-arabic-reading font-black transition relative ${
                       isMastered
                         ? 'bg-emerald-50 border-emerald-400 text-emerald-700 shadow-2xs'
@@ -163,9 +180,11 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                         : 'bg-slate-50 border-slate-200 text-slate-400'
                     }`}
                   >
-                    <span className="text-lg sm:text-xl">{l.isolated}</span>
+                    <span dir="rtl" lang="ar" className="text-lg sm:text-xl">
+                      {l.isolated}
+                    </span>
                     <span className="text-[8px] font-mono leading-none mt-0.5">
-                      {isMastered ? '✓ تام' : count > 0 ? `${count}/15` : '-'}
+                      {isMastered ? t.progressModal.masteredTag : count > 0 ? `${count}/15` : '-'}
                     </span>
                   </div>
                 );
@@ -182,10 +201,11 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                 </div>
                 <div>
                   <h3 className="text-sm sm:text-base font-black text-amber-950">
-                    أوسمة التحدي والإتقان الرفيعة ({allBadges.length} وساماً استحقاقياً)
+                    {t.progressModal.badgesSectionTitle} ({allBadges.length}{' '}
+                    {t.progressModal.badgesSectionSuffix})
                   </h3>
                   <p className="text-[11px] text-slate-500">
-                    أوسمة صعبة تُمنح بعد مجهود طويل ومثابرة مكثفة لمكافأة الجهد القرائي الحقيقي
+                    {t.progressModal.badgesSectionSubtitle}
                   </p>
                 </div>
               </div>
@@ -203,7 +223,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                       : 'bg-amber-100/60 hover:bg-amber-200 text-amber-900'
                   }`}
                 >
-                  الكل ({allBadges.length})
+                  {t.progressModal.tabAll} ({allBadges.length})
                 </button>
                 <button
                   onClick={() => {
@@ -216,7 +236,9 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                       : 'bg-emerald-100/60 hover:bg-emerald-200 text-emerald-900'
                   }`}
                 >
-                  <span>المحققة ({earnedCount})</span>
+                  <span>
+                    {t.progressModal.tabEarned} ({earnedCount})
+                  </span>
                   <span>🏆</span>
                 </button>
                 <button
@@ -230,7 +252,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                       : 'bg-teal-100/60 hover:bg-teal-200 text-teal-900'
                   }`}
                 >
-                  <span>🚀 البدايات</span>
+                  <span>{t.progressModal.tabBeginner}</span>
                 </button>
                 <button
                   onClick={() => {
@@ -244,7 +266,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                   }`}
                 >
                   <Zap className="w-3 h-3" />
-                  <span>المهارات</span>
+                  <span>{t.progressModal.tabSkills}</span>
                 </button>
                 <button
                   onClick={() => {
@@ -258,7 +280,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                   }`}
                 >
                   <Flame className="w-3 h-3" />
-                  <span>المثابرة</span>
+                  <span>{t.progressModal.tabPerseverance}</span>
                 </button>
                 <button
                   onClick={() => {
@@ -272,7 +294,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                   }`}
                 >
                   <Crown className="w-3 h-3" />
-                  <span>إتقان الحروف</span>
+                  <span>{t.progressModal.tabMastery}</span>
                 </button>
               </div>
             </div>
@@ -317,7 +339,9 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                                 : 'bg-slate-200 text-slate-600'
                             }`}
                           >
-                            {badge.earned ? 'مكتسب بجدارة 🏆' : 'قيد التدريب ⏳'}
+                            {badge.earned
+                              ? t.progressModal.earnedBadgeStatus
+                              : t.progressModal.inProgressStatus}
                           </span>
                         </div>
                       </div>
@@ -331,7 +355,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
 
                       {/* Effort Requirement Pill */}
                       <div className="mt-2 bg-amber-100/70 border border-amber-200/80 rounded-lg px-2 py-1 flex items-center gap-1.5 text-[10px] font-bold text-amber-900">
-                        <span>🎯 الشرط:</span>
+                        <span>{t.progressModal.requirementLabel}</span>
                         <span>{badge.effortRequirement}</span>
                       </div>
                     </div>
@@ -340,7 +364,9 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
                     <div className="mt-3 pt-2.5 border-t border-amber-100/80">
                       <div className="flex items-center justify-between text-[10px] font-bold mb-1">
                         <span className="text-slate-600">
-                          {badge.earned ? 'تم إنجاز المجهود بنجاح!' : `الإنجاز: ${badge.currentCount} / ${badge.targetCount}`}
+                          {badge.earned
+                            ? t.progressModal.completedEffort
+                            : `${t.progressModal.progressLabel} ${badge.currentCount} / ${badge.targetCount}`}
                         </span>
                         <span className={badge.earned ? 'text-amber-800' : 'text-slate-500 font-mono'}>
                           {percent}%
@@ -368,7 +394,7 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
         <div className="bg-amber-100/90 p-3 border-t border-amber-200 flex items-center justify-between">
           <button
             onClick={() => {
-              if (window.confirm('هل تريد إعادة تصفير الإحصائيات والأوسمة للبدء من جديد؟')) {
+              if (window.confirm(t.progressModal.resetConfirm)) {
                 soundManager.playClick();
                 onResetStats();
               }
@@ -376,14 +402,14 @@ export const ProgressModal: React.FC<ProgressModalProps> = ({
             className="text-xs font-bold text-slate-600 hover:text-rose-700 flex items-center gap-1.5 p-2 rounded-xl hover:bg-rose-50 transition cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>إعادة ضبط الإحصائيات</span>
+            <span>{t.progressModal.resetStatsBtn}</span>
           </button>
 
           <button
             onClick={onClose}
             className="bg-amber-700 hover:bg-amber-800 text-white font-bold text-xs sm:text-sm px-6 py-2.5 rounded-xl transition cursor-pointer shadow-xs"
           >
-            متابعة القراءة والتعلم
+            {t.progressModal.continueBtn}
           </button>
         </div>
       </div>

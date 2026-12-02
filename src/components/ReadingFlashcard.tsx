@@ -17,6 +17,7 @@ import {
 } from '../utils/audioSystem';
 import { renderArabicHighlighted } from '../utils/arabicHighlighter';
 import { WordCartoonIllustration } from './WordCartoonIllustration';
+import { useLanguage } from '../i18n/LanguageContext';
 
 interface ReadingFlashcardProps {
   item: ReadingItem;
@@ -40,11 +41,9 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
   onSuccess,
   onFailure,
   speechRate = 0.85,
-  colorCoded = true,
   fontClass = 'font-sakkal',
-  fontName = 'صقال مجلة',
-  onOpenFontPicker,
 }) => {
+  const { t } = useLanguage();
   const [isSpeaking, setIsSpeaking] = useState(() => {
     const state = getAudioPlaybackState();
     return state.isPlaying && state.sourceTag !== 'syllable';
@@ -58,7 +57,7 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
     item.categoryTitle?.includes('مد') ||
     hasArabicMadd(item.text);
 
-  // Sync visual speaking state across all interactive triggers (sidebar letter selection, arrows, card tap)
+  // Sync visual speaking state across all interactive triggers
   React.useEffect(() => {
     return subscribeAudioPlayback((state) => {
       if (!state.isPlaying) {
@@ -73,7 +72,7 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
     });
   }, []);
 
-  // Reset breakdown when switching to a new card (audio switching is coordinated cleanly by caller)
+  // Reset breakdown when switching to a new card
   React.useEffect(() => {
     playbackTokenRef.current += 1;
     setShowBreakdown(false);
@@ -81,7 +80,6 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
   }, [item.id]);
 
   const handleSpeak = () => {
-    soundManager.playClick();
     const token = ++playbackTokenRef.current;
     setSpeakingSyllableIndex(null);
     setIsSpeaking(true);
@@ -99,7 +97,6 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
   };
 
   const handleSyllableClick = (syl: string, index: number) => {
-    soundManager.playClick();
     const token = ++playbackTokenRef.current;
     setIsSpeaking(false);
     setSpeakingSyllableIndex(index);
@@ -125,22 +122,19 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
     <div className="relative w-full max-w-4xl mx-auto flex flex-col md:flex-row items-center justify-center gap-4 sm:gap-6 py-2 px-2 sm:px-4">
       {/* Main Flashcard Column with Right & Left Navigation Arrows and Action Icons below */}
       <div className="relative flex-1 w-full flex flex-col items-center gap-3 order-1 md:order-1">
-        {/* The Card Board Stage with Navigation Arrows (Left is Next, Right is Previous in Arabic RTL) */}
-        <div className="relative w-full flex items-center justify-between gap-1 sm:gap-3">
-          {/* Right Arrow (Previous / السابق - رجوع للخلف نحو اليمين) */}
+        {/* Keep stage arrows physically oriented for Arabic reading progression (Right = Prev, Left = Next) */}
+        <div dir="rtl" className="relative w-full flex items-center justify-between gap-1 sm:gap-3">
+          {/* Right Arrow (Previous) */}
           <button
-            onClick={() => {
-              soundManager.playClick();
-              onPrev();
-            }}
+            onClick={onPrev}
             className="btn-tactile-yellow shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white border-2 border-amber-600 shadow-md cursor-pointer z-10 transition hover:scale-105 active:scale-95"
-            title="العنصر السابق (رجوع لليمين)"
-            aria-label="السابق"
+            title={t.flashcard.prevTitle}
+            aria-label={t.flashcard.prevTitle}
           >
             <ChevronRight className="w-7 h-7 sm:w-8 sm:h-8 stroke-[3]" />
           </button>
 
-          {/* The Orange Card Board - ONLY what must be read! */}
+          {/* The Orange Card Board - Arabic reading content always stays dir="rtl" lang="ar" */}
           <div className="card-stage relative flex-1 min-h-[220px] sm:min-h-[260px] md:min-h-[290px] rounded-3xl p-5 sm:p-8 flex flex-col items-center justify-center overflow-hidden">
             <div
               key={item.id || item.text}
@@ -149,16 +143,17 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
               className="text-center select-text my-auto animate-slide-rtl w-full"
             >
               {!showBreakdown ? (
-                /* Pure connected Arabic text with target letter highlighted — tap directly to hear pronunciation */
                 <div className="flex flex-col items-center">
                   <button
                     type="button"
                     onClick={handleSpeak}
                     className={`group rounded-3xl px-4 py-2 transition duration-200 cursor-pointer focus:outline-none focus-visible:ring-4 focus-visible:ring-amber-400 active:scale-95 ${
-                      isSpeaking ? 'scale-105 bg-amber-100/40 dark:bg-amber-900/20' : 'hover:scale-103 hover:bg-amber-50/40 dark:hover:bg-slate-800/30'
+                      isSpeaking
+                        ? 'scale-105 bg-amber-100/40 dark:bg-amber-900/20'
+                        : 'hover:scale-103 hover:bg-amber-50/40 dark:hover:bg-slate-800/30'
                     }`}
-                    title="اضغط للاستماع إلى النطق"
-                    aria-label={`اضغط للاستماع: ${item.text}`}
+                    title={t.flashcard.tapToListen}
+                    aria-label={`${t.flashcard.tapToListen}: ${item.text}`}
                   >
                     <div
                       className={`${fontClass} text-6xl sm:text-7xl md:text-8xl lg:text-9xl font-black leading-tight text-center tracking-normal drop-shadow-xs transition duration-200`}
@@ -173,7 +168,6 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
                   </button>
                 </div>
               ) : (
-                /* Word header (optional full-word tap) + separated interactive syllable cards (tap plays ONLY that syllable) */
                 <div className="flex flex-col items-center justify-center my-auto w-full gap-4 sm:gap-5">
                   <button
                     type="button"
@@ -186,8 +180,8 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
                         ? 'bg-amber-100 dark:bg-amber-900/60 border-amber-500 ring-2 ring-amber-300'
                         : 'bg-white/80 hover:bg-amber-50 dark:bg-slate-800/80 border-amber-200 dark:border-slate-600'
                     }`}
-                    title="استمع للكلمة كاملة"
-                    aria-label={`استمع للكلمة كاملة ${item.text}`}
+                    title={t.flashcard.listenFullWord}
+                    aria-label={`${t.flashcard.listenFullWord} ${item.text}`}
                   >
                     {renderArabicHighlighted(
                       item.text,
@@ -217,8 +211,8 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
                                 ? 'bg-amber-100 dark:bg-amber-900/60 border-amber-500 ring-4 ring-amber-300 ring-offset-2 scale-105 animate-pulse text-amber-950'
                                 : 'bg-white hover:bg-blue-50 dark:bg-slate-800 dark:hover:bg-slate-700 border-blue-400 dark:border-blue-500'
                             }`}
-                            title={`استمع للمقطع فقط: ${syl}`}
-                            aria-label={`نطق المقطع ${syl} فقط`}
+                            title={`${t.flashcard.listenSyllablePrefix} ${syl}`}
+                            aria-label={`${t.flashcard.listenSyllablePrefix} ${syl}`}
                           >
                             <span className="inline-flex items-center gap-2">
                               {renderArabicHighlighted(
@@ -250,43 +244,33 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
             </div>
           </div>
 
-          {/* Left Arrow (Next / التالي - تقدم للأمام نحو اليسار كما في القراءة العربية) */}
+          {/* Left Arrow (Next) */}
           <button
-            onClick={() => {
-              soundManager.playClick();
-              onNext();
-            }}
+            onClick={onNext}
             className="btn-tactile-yellow shrink-0 w-11 h-11 sm:w-14 sm:h-14 rounded-full flex items-center justify-center text-white border-2 border-amber-600 shadow-md cursor-pointer z-10 transition hover:scale-105 active:scale-95"
-            title="العنصر التالي (تقدم لليسار)"
-            aria-label="التالي"
+            title={t.flashcard.nextTitle}
+            aria-label={t.flashcard.nextTitle}
           >
             <ChevronLeft className="w-7 h-7 sm:w-8 sm:h-8 stroke-[3]" />
           </button>
         </div>
 
-        {/* Action Row Underneath the Orange Frame:
-            /ايقونات صحيح/خطأ/ عرض المقاطع/قراءة
-            متناسقة بنفس الحجم والشكل ونفس المسافة بينها تماماً:
-            - أيقونة صحيح
-            - أيقونة عرض المقاطع
-            - أيقونة قراءة / استماع
-            - أيقونة خطأ */}
+        {/* Action Row Underneath the Orange Frame */}
         <div className="w-full max-w-md flex items-center justify-center gap-3 sm:gap-4 px-1">
-          {/* أيقونة صحيح */}
+          {/* Correct */}
           <button
             onClick={handleSuccessClick}
             className="btn-tactile-green w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center text-white border-2 border-emerald-800 shadow-md transition hover:scale-108 active:scale-95 cursor-pointer shrink-0"
-            title="صحيح"
-            aria-label="صحيح"
+            title={t.flashcard.correctTitle}
+            aria-label={t.flashcard.correctTitle}
           >
             <Check className="w-6 h-6 sm:w-7 sm:h-7 stroke-[3]" />
           </button>
 
-          {/* أيقونة عرض المقاطع (تظهر فقط أثناء قراءة الكلمات) */}
+          {/* Toggle Syllable Breakdown */}
           {item.type === 'word' && (
             <button
               onClick={() => {
-                soundManager.playClick();
                 setShowBreakdown(!showBreakdown);
               }}
               className={`w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center border-2 transition hover:scale-108 active:scale-95 cursor-pointer shadow-md shrink-0 ${
@@ -294,31 +278,35 @@ export const ReadingFlashcard: React.FC<ReadingFlashcardProps> = ({
                   ? 'bg-blue-600 hover:bg-blue-700 text-white border-blue-800 ring-2 ring-blue-300'
                   : 'bg-white hover:bg-blue-50 text-blue-900 border-blue-300'
               }`}
-              title={showBreakdown ? 'إخفاء المقاطع' : 'عرض المقاطع'}
-              aria-label="عرض المقاطع"
+              title={showBreakdown ? t.flashcard.hideBreakdown : t.flashcard.showBreakdown}
+              aria-label={showBreakdown ? t.flashcard.hideBreakdown : t.flashcard.showBreakdown}
             >
               <Layers className="w-6 h-6 sm:w-7 sm:h-7 text-current stroke-[2.5]" />
             </button>
           )}
 
-          {/* أيقونة قراءة / استماع (نفس الحجم والشكل بالضبط) */}
+          {/* Read / Speak */}
           <button
             onClick={handleSpeak}
             className={`btn-tactile-yellow w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center text-white border-2 border-amber-600 shadow-md transition hover:scale-108 active:scale-95 cursor-pointer shrink-0 ${
               isSpeaking ? 'ring-4 ring-yellow-400 ring-offset-2 animate-pulse' : ''
             }`}
-            title="قراءة / استماع"
-            aria-label="قراءة"
+            title={t.flashcard.speakTitle}
+            aria-label={t.flashcard.speakTitle}
           >
-            <Volume2 className={`w-6 h-6 sm:w-7 sm:h-7 ${isSpeaking ? 'animate-bounce text-amber-950' : 'text-white'} stroke-[2.5]`} />
+            <Volume2
+              className={`w-6 h-6 sm:w-7 sm:h-7 ${
+                isSpeaking ? 'animate-bounce text-amber-950' : 'text-white'
+              } stroke-[2.5]`}
+            />
           </button>
 
-          {/* أيقونة خطأ */}
+          {/* Incorrect */}
           <button
             onClick={handleFailureClick}
             className="btn-tactile-red w-12 h-12 sm:w-14 sm:h-14 rounded-2xl flex items-center justify-center text-white border-2 border-rose-800 shadow-md transition hover:scale-108 active:scale-95 cursor-pointer shrink-0"
-            title="خطأ"
-            aria-label="خطأ"
+            title={t.flashcard.incorrectTitle}
+            aria-label={t.flashcard.incorrectTitle}
           >
             <X className="w-6 h-6 sm:w-7 sm:h-7 stroke-[3]" />
           </button>

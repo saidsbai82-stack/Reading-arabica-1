@@ -3,6 +3,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { UiLanguage } from '../i18n/translations';
+
 export interface EncouragementBadge {
   id: string;
   category: 'beginner' | 'skills' | 'perseverance' | 'mastery';
@@ -26,7 +28,412 @@ export interface BadgeCalculationContext {
   missedResolvedCount?: number;
 }
 
-export function computeEncouragementBadges(ctx: BadgeCalculationContext): EncouragementBadge[] {
+const BADGE_TRANSLATIONS: Record<
+  Exclude<UiLanguage, 'ar'>,
+  Record<string, { title: string; desc: string; effortRequirement: string }>
+> = {
+  en: {
+    'khutwat-jaddiyya': {
+      title: 'Serious Start',
+      desc: 'Read 25 words and syllables accurately with steady practice',
+      effortRequirement: 'Requires 25 correct readings',
+    },
+    'batal-nashie': {
+      title: 'Rising Reading Hero',
+      desc: 'Read 50 words and syllables accurately',
+      effortRequirement: 'Requires 50 correct readings',
+    },
+    'al-muthabir-alwaed': {
+      title: 'Promising Perseverer',
+      desc: 'Complete 75 practice attempts with patience and focus',
+      effortRequirement: 'Requires 75 practice attempts',
+    },
+    'daqqat-mulahaza': {
+      title: 'Sharp Accuracy',
+      desc: 'Achieve at least 85% accuracy across 60+ attempts',
+      effortRequirement: 'Accuracy ≥ 85% after 60 attempts',
+    },
+    'fares-harakat': {
+      title: 'Harakat Knight',
+      desc: 'Master 5 full Arabic letters (15 correct readings each)',
+      effortRequirement: 'Master 5 full letters',
+    },
+    'ameer-madd': {
+      title: 'Long Vowel Prince',
+      desc: 'Read 60 Madd items cleanly without mistakes',
+      effortRequirement: 'Complete 60 correct readings',
+    },
+    'kabeer-sukoon': {
+      title: 'Sukoon Specialist',
+      desc: 'Read 50 sukoon syllables smoothly and fluently',
+      effortRequirement: '50 successful readings',
+    },
+    'qaher-shaddah': {
+      title: 'Shadda Champion',
+      desc: 'Read 80 items smoothly with clear emphasis',
+      effortRequirement: '80 successful readings',
+    },
+    'raneen-tanween': {
+      title: 'Tanween Master',
+      desc: 'Distinguish Tanween forms across 90 readings',
+      effortRequirement: '90 successful readings',
+    },
+    'fares-al-shamsiyya': {
+      title: 'Sun & Moon Guardian',
+      desc: 'Complete 100 accurate readings mastering Al- rules',
+      effortRequirement: '100 successful readings',
+    },
+    'moseeqa-maqatie': {
+      title: 'Syllable Virtuoso',
+      desc: 'Read and analyze 120 items with clear articulation',
+      effortRequirement: '120 successful readings',
+    },
+    'shoolat-silsila': {
+      title: 'Golden Streak Flame',
+      desc: 'Reach a streak of 15 consecutive correct readings',
+      effortRequirement: '15 correct in a row',
+    },
+    'qitar-saree': {
+      title: 'Unstoppable Express',
+      desc: 'Achieve an amazing streak of 30 consecutive correct readings',
+      effortRequirement: '30 correct in a row',
+    },
+    'muhawala-shajia': {
+      title: 'Brave Effort',
+      desc: 'Complete over 150 training attempts with determination',
+      effortRequirement: '150 practice attempts',
+    },
+    'sarie-badaha': {
+      title: 'Fluent & Quick',
+      desc: 'Complete 160 successful readings with the timer',
+      effortRequirement: '160 successful readings',
+    },
+    'as-samid': {
+      title: 'Steadfast Achiever',
+      desc: 'Complete 250 dedicated training attempts',
+      effortRequirement: '250 practice attempts',
+    },
+    'al-daoub': {
+      title: 'Diligent Reader',
+      desc: 'Complete 400 interactive reading attempts',
+      effortRequirement: '400 practice attempts',
+    },
+    'tathleel-sooub': {
+      title: 'Mistake Conqueror',
+      desc: 'Review and master 15 previously missed words',
+      effortRequirement: 'Resolve 15 missed items',
+    },
+    'najm-alhoroof': {
+      title: 'Letter Star (Bronze)',
+      desc: 'Master 7 full letters (15 correct readings each)',
+      effortRequirement: 'Master 7 letters',
+    },
+    'faras-alhoroof': {
+      title: 'Alphabet Knight (Silver)',
+      desc: 'Master 14 letters (half of the Arabic alphabet!)',
+      effortRequirement: 'Master 14 letters',
+    },
+    'qari-zahabi': {
+      title: 'Golden Reader (Gold)',
+      desc: 'Master 21 letters with true dedication',
+      effortRequirement: 'Master 21 letters',
+    },
+    'ameer-abjadiyya': {
+      title: 'Alphabet Prince (Platinum)',
+      desc: 'Master 26 Arabic letters after deep practice',
+      effortRequirement: 'Master 26 letters',
+    },
+    'taj-aldaad': {
+      title: 'Master of Arabic (Diamond)',
+      desc: 'Master all 28 Arabic letters completely!',
+      effortRequirement: 'Master all 28 letters',
+    },
+    'mawsooat-kalimat': {
+      title: 'Grand Vocabulary Vault',
+      desc: 'Read 200+ words and syllables accurately',
+      effortRequirement: '200 successful readings',
+    },
+    'safeer-fasaha': {
+      title: 'Eloquence Ambassador',
+      desc: 'Read 500+ words and syllables with excellence',
+      effortRequirement: '500 successful readings',
+    },
+    'alama-kamila': {
+      title: 'Absolute Mastery',
+      desc: 'Achieve 95%+ accuracy over 100+ attempts',
+      effortRequirement: 'Accuracy ≥ 95% after 100 attempts',
+    },
+  },
+  es: {
+    'khutwat-jaddiyya': {
+      title: 'Inicio Firme',
+      desc: 'Lee 25 palabras y sílabas correctamente con práctica constante',
+      effortRequirement: 'Requiere 25 lecturas correctas',
+    },
+    'batal-nashie': {
+      title: 'Héroe Creciente',
+      desc: 'Lee 50 palabras y sílabas con total precisión',
+      effortRequirement: 'Requiere 50 lecturas correctas',
+    },
+    'al-muthabir-alwaed': {
+      title: 'Perseverante Prometedor',
+      desc: 'Completa 75 intentos de práctica con constancia',
+      effortRequirement: 'Requiere 75 intentos',
+    },
+    'daqqat-mulahaza': {
+      title: 'Alta Precisión',
+      desc: 'Alcanza al menos 85% de precisión en 60+ intentos',
+      effortRequirement: 'Precisión ≥ 85% tras 60 intentos',
+    },
+    'fares-harakat': {
+      title: 'Caballero de las Vocales',
+      desc: 'Domina 5 letras árabes completas (15 aciertos cada una)',
+      effortRequirement: 'Dominar 5 letras',
+    },
+    'ameer-madd': {
+      title: 'Príncipe del Madd',
+      desc: 'Completa 60 lecturas correctas sin fallos',
+      effortRequirement: '60 lecturas correctas',
+    },
+    'kabeer-sukoon': {
+      title: 'Experto en Sukoon',
+      desc: 'Lee 50 sílabas y palabras con fluidez',
+      effortRequirement: '50 lecturas exitosas',
+    },
+    'qaher-shaddah': {
+      title: 'Campeón de Shadda',
+      desc: 'Lee 80 elementos con pronunciación clara',
+      effortRequirement: '80 lecturas exitosas',
+    },
+    'raneen-tanween': {
+      title: 'Maestro del Tanween',
+      desc: 'Distingue las formas de Tanween en 90 lecturas',
+      effortRequirement: '90 lecturas exitosas',
+    },
+    'fares-al-shamsiyya': {
+      title: 'Guardián Solar y Lunar',
+      desc: 'Completa 100 lecturas dominando la regla de Al-',
+      effortRequirement: '100 lecturas exitosas',
+    },
+    'moseeqa-maqatie': {
+      title: 'Virtuoso Silábico',
+      desc: 'Lee y analiza 120 elementos con claridad',
+      effortRequirement: '120 lecturas exitosas',
+    },
+    'shoolat-silsila': {
+      title: 'Llama Dorada',
+      desc: 'Consigue una racha de 15 aciertos seguidos',
+      effortRequirement: '15 aciertos seguidos',
+    },
+    'qitar-saree': {
+      title: 'Tren Imparable',
+      desc: 'Consigue una racha de 30 lecturas correctas seguidas',
+      effortRequirement: '30 aciertos seguidos',
+    },
+    'muhawala-shajia': {
+      title: 'Esfuerzo Valiente',
+      desc: 'Supera los 150 intentos de práctica',
+      effortRequirement: '150 intentos',
+    },
+    'sarie-badaha': {
+      title: 'Lectura Fluida',
+      desc: 'Completa 160 lecturas exitosas con temporizador',
+      effortRequirement: '160 lecturas exitosas',
+    },
+    'as-samid': {
+      title: 'Constancia Ejemplar',
+      desc: 'Completa 250 intentos de práctica',
+      effortRequirement: '250 intentos',
+    },
+    'al-daoub': {
+      title: 'Lector Dedicado',
+      desc: 'Completa 400 intentos de lectura interactiva',
+      effortRequirement: '400 intentos',
+    },
+    'tathleel-sooub': {
+      title: 'Superador de Retos',
+      desc: 'Repasa y domina 15 palabras antes falladas',
+      effortRequirement: 'Corregir 15 palabras',
+    },
+    'najm-alhoroof': {
+      title: 'Estrella (Bronce)',
+      desc: 'Domina 7 letras árabes completas',
+      effortRequirement: 'Dominar 7 letras',
+    },
+    'faras-alhoroof': {
+      title: 'Caballero (Plata)',
+      desc: 'Domina 14 letras (¡la mitad del alfabeto!)',
+      effortRequirement: 'Dominar 14 letras',
+    },
+    'qari-zahabi': {
+      title: 'Lector Dorado (Oro)',
+      desc: 'Domina 21 letras árabes completas',
+      effortRequirement: 'Dominar 21 letras',
+    },
+    'ameer-abjadiyya': {
+      title: 'Príncipe del Alfabeto',
+      desc: 'Domina 26 letras tras gran dedicación',
+      effortRequirement: 'Dominar 26 letras',
+    },
+    'taj-aldaad': {
+      title: 'Corona del Alfabeto Árabe',
+      desc: '¡Domina las 28 letras del alfabeto por completo!',
+      effortRequirement: 'Dominar las 28 letras',
+    },
+    'mawsooat-kalimat': {
+      title: 'Gran Tesoro Léxico',
+      desc: 'Lee más de 200 palabras y sílabas con éxito',
+      effortRequirement: '200 lecturas exitosas',
+    },
+    'safeer-fasaha': {
+      title: 'Embajador de la Elocuencia',
+      desc: 'Lee más de 500 palabras y sílabas con excelencia',
+      effortRequirement: '500 lecturas exitosas',
+    },
+    'alama-kamila': {
+      title: 'Dominio Absoluto',
+      desc: 'Alcanza 95%+ de precisión tras 100+ intentos',
+      effortRequirement: 'Precisión ≥ 95% tras 100 intentos',
+    },
+  },
+  fr: {
+    'khutwat-jaddiyya': {
+      title: 'Départ Sérieux',
+      desc: 'Lire 25 mots et syllabes avec régularité',
+      effortRequirement: '25 lectures réussies requises',
+    },
+    'batal-nashie': {
+      title: 'Jeune Héros de Lecture',
+      desc: 'Lire 50 mots et syllabes avec précision',
+      effortRequirement: '50 lectures réussies requises',
+    },
+    'al-muthabir-alwaed': {
+      title: 'Persévérant Prometteur',
+      desc: 'Réaliser 75 essais d’entraînement avec patience',
+      effortRequirement: '75 essais requis',
+    },
+    'daqqat-mulahaza': {
+      title: 'Grande Précision',
+      desc: 'Atteindre 85% de précision sur 60+ essais',
+      effortRequirement: 'Précision ≥ 85% après 60 essais',
+    },
+    'fares-harakat': {
+      title: 'Chevalier des Voyelles',
+      desc: 'Maîtriser 5 lettres arabes complètes (15 réussites chacune)',
+      effortRequirement: 'Maîtriser 5 lettres',
+    },
+    'ameer-madd': {
+      title: 'Prince du Madd',
+      desc: 'Réussir 60 lectures propres sans faute',
+      effortRequirement: '60 lectures réussies',
+    },
+    'kabeer-sukoon': {
+      title: 'Spécialiste du Soukoun',
+      desc: 'Lire 50 syllabes avec aisance et fluidité',
+      effortRequirement: '50 lectures réussies',
+    },
+    'qaher-shaddah': {
+      title: 'Champion de la Chadda',
+      desc: 'Lire 80 éléments avec articulation nette',
+      effortRequirement: '80 lectures réussies',
+    },
+    'raneen-tanween': {
+      title: 'Maître du Tanween',
+      desc: 'Distinguer les formes de Tanween sur 90 lectures',
+      effortRequirement: '90 lectures réussies',
+    },
+    'fares-al-shamsiyya': {
+      title: 'Gardien Solaire & Lunaire',
+      desc: 'Réussir 100 lectures en maîtrisant « Al- »',
+      effortRequirement: '100 lectures réussies',
+    },
+    'moseeqa-maqatie': {
+      title: 'Virtuose des Syllabes',
+      desc: 'Lire et analyser 120 éléments clairement',
+      effortRequirement: '120 lectures réussies',
+    },
+    'shoolat-silsila': {
+      title: 'Flamme Dorée',
+      desc: 'Obtenir une série de 15 réussites consécutives',
+      effortRequirement: '15 bonnes réponses d’affilée',
+    },
+    'qitar-saree': {
+      title: 'Train Inarrêtable',
+      desc: 'Réaliser une série de 30 réussites consécutives',
+      effortRequirement: '30 bonnes réponses d’affilée',
+    },
+    'muhawala-shajia': {
+      title: 'Bel Effort',
+      desc: 'Dépasser 150 essais d’entraînement',
+      effortRequirement: '150 essais',
+    },
+    'sarie-badaha': {
+      title: 'Lecture Fluide',
+      desc: 'Réussir 160 lectures avec le minuteur',
+      effortRequirement: '160 lectures réussies',
+    },
+    'as-samid': {
+      title: 'Apprenant Tenace',
+      desc: 'Réaliser 250 essais d’entraînement assidu',
+      effortRequirement: '250 essais',
+    },
+    'al-daoub': {
+      title: 'Lecteur Assidu',
+      desc: 'Réaliser 400 essais de lecture interactive',
+      effortRequirement: '400 essais',
+    },
+    'tathleel-sooub': {
+      title: 'Vainqueur des Difficultés',
+      desc: 'Revoir et maîtriser 15 mots manqués',
+      effortRequirement: 'Corriger 15 mots',
+    },
+    'najm-alhoroof': {
+      title: 'Étoile des Lettres (Bronze)',
+      desc: 'Maîtriser 7 lettres arabes complètes',
+      effortRequirement: 'Maîtriser 7 lettres',
+    },
+    'faras-alhoroof': {
+      title: 'Chevalier (Argent)',
+      desc: 'Maîtriser 14 lettres (la moitié de l’alphabet !)',
+      effortRequirement: 'Maîtriser 14 lettres',
+    },
+    'qari-zahabi': {
+      title: 'Lecteur d’Or (Or)',
+      desc: 'Maîtriser 21 lettres arabes complètes',
+      effortRequirement: 'Maîtriser 21 lettres',
+    },
+    'ameer-abjadiyya': {
+      title: 'Prince de l’Alphabet',
+      desc: 'Maîtriser 26 lettres après un long travail',
+      effortRequirement: 'Maîtriser 26 lettres',
+    },
+    'taj-aldaad': {
+      title: 'Couronne de l’Alphabet Arabe',
+      desc: 'Maîtriser les 28 lettres arabes au complet !',
+      effortRequirement: 'Maîtriser les 28 lettres',
+    },
+    'mawsooat-kalimat': {
+      title: 'Grand Trésor de Mots',
+      desc: 'Lire plus de 200 mots et syllabes avec succès',
+      effortRequirement: '200 lectures réussies',
+    },
+    'safeer-fasaha': {
+      title: 'Ambassadeur d’Éloquence',
+      desc: 'Lire plus de 500 mots et syllabes avec brio',
+      effortRequirement: '500 lectures réussies',
+    },
+    'alama-kamila': {
+      title: 'Maîtrise Absolue',
+      desc: 'Atteindre 95%+ de précision sur 100+ essais',
+      effortRequirement: 'Précision ≥ 95% après 100 essais',
+    },
+  },
+};
+
+export function computeEncouragementBadges(
+  ctx: BadgeCalculationContext,
+  lang: UiLanguage = 'ar'
+): EncouragementBadge[] {
   const { totalSuccessCount, totalAttempts, masteredLetterCount, currentStreak, missedResolvedCount = 0 } = ctx;
   const accuracy = totalAttempts > 0 ? Math.round((totalSuccessCount / totalAttempts) * 100) : 0;
 
@@ -380,16 +787,19 @@ export function computeEncouragementBadges(ctx: BadgeCalculationContext): Encour
     },
   ];
 
+  const localizedMap = lang !== 'ar' ? BADGE_TRANSLATIONS[lang] : null;
+
   return rawBadges.map((b) => {
     const current = b.calcCurrent();
     const earned = current >= b.targetCount;
+    const translated = localizedMap?.[b.id];
     return {
       id: b.id,
       category: b.category,
       categoryLabel: b.categoryLabel,
-      title: b.title,
-      desc: b.desc,
-      effortRequirement: b.effortRequirement,
+      title: translated?.title || b.title,
+      desc: translated?.desc || b.desc,
+      effortRequirement: translated?.effortRequirement || b.effortRequirement,
       icon: b.icon,
       targetCount: b.targetCount,
       currentCount: Math.min(current, b.targetCount),
